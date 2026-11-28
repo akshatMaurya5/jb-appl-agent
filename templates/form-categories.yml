@@ -72,10 +72,26 @@ categories:
       - 'i understand and agree'
       - 'i certify'
       - 'certify that'
-    excludes: []
+      - 'background (?:check|screening)'
+      - 'drug (?:test|screen)'
+      - 'release of claims'
+      - '\bwaiver\b'
+      - 'employment agreement'
+    excludes:
+      # Optional marketing/newsletter opt-ins are not a condition of applying,
+      # so a blanket "agree to all terms" must not silently subscribe anyone.
+      - 'marketing|newsletter|opt[ -]?in|stay in touch|keep me posted|future (?:job )?opportunit'
+      # A criminal-record question is a FACT about the candidate, not an
+      # agreement; consent cannot make it true, so it never resolves here.
+      - 'criminal|felony|convict'
     answer:
       source: policy
-      authorization_key: application_authorizations.legal_acknowledgements
+      # Blanket agreement first (candidate instruction 2026-11-06: "agree to all
+      # their terms and conditions"), then the per-company approval list for
+      # installs that only carry exact, individually-approved entries.
+      authorization_key:
+        - application_authorizations.legal_acknowledgements_all_companies
+        - application_authorizations.legal_acknowledgements
     option_aliases:
       - ['i agree', 'i accept', 'agree', 'accept', 'acknowledge', 'confirm', 'i understand and agree']
 
@@ -214,11 +230,15 @@ categories:
     sensitive: false
     llm_allowed: false
     question_patterns:
-      - 'relocate'
-      - 'relocation'
+      - 'relocat'
       - 'willing to move'
     excludes:
-      - 'office'
+      # Same over-broad-'office' fix as location-city: "willing to relocate to
+      # our London office" IS a relocation question. Office attendance is what
+      # must not be mistaken for one.
+      - '(?:work|be|working)\s+(?:in|from|at)\s+(?:the\s+|our\s+|an\s+)?(?:office|on-?site)'
+      - 'office\s+(?:days|attendance|presence|based)'
+      - '\bhybrid\b'
     answer:
       source: profile
       key: location.onsite_availability
@@ -250,13 +270,51 @@ categories:
       - 'hybrid or remote'
       - 'onsite or hybrid'
       - 'office or remote'
-    excludes: []
+      # "Are you comfortable working in a hybrid environment?" matched nothing,
+      # so it fell to the planner for a question the profile already answers.
+      - '\bhybrid\b'
+      - 'comfortable working in (?:a )?(?:hybrid|office|remote)'
+      - 'fully remote'
+      - 'remote (?:role|position|only|work|option)'
+      # "we're open to remote candidates based in …" is a LOCATION blurb, not an
+      # attendance question; requiring the second person keeps it out. Same for
+      # the excludes below, which fire on a posting that describes its remote
+      # policy inside a "where are you based" field.
+      - '(?:are|would) you (?:open|available|willing) to (?:working )?remote'
+      - '(?:require|need) a (?:fully )?remote'
+    excludes:
+      # A location question that mentions the company's office/remote policy in
+      # its blurb must stay a location question.
+      - 'where are you (?:currently )?based'
+      - 'include time zone'
+      - '(?:candidates?|someone) based'
+      - 'based near'
     answer:
       source: profile
       key: compensation.location_flexibility
     option_aliases:
       - ['yes', 'yes i am open to working from the office', 'i am open to it']
       - ['no', 'i prefer remote', 'remote only']
+
+  - id: travel-willingness
+    priority: 27
+    sensitive: false
+    llm_allowed: false
+    question_patterns:
+      - 'willing to travel'
+      - 'travel up to'
+      - 'travel requirement'
+      - 'amount of travel'
+      - 'percentage of travel'
+      - 'comfortable traveling'
+      - 'able to travel'
+    excludes: []
+    answer:
+      source: profile
+      key: form_answers.travel_willingness
+    option_aliases:
+      - ['yes', 'yes i am willing to travel', 'i am willing to travel']
+      - ['no', 'no i am not willing to travel']
 
   - id: location-city
     priority: 30
@@ -273,7 +331,17 @@ categories:
       - 'currently located'
     excludes:
       - 'relocat'
-      - 'office'
+      # Not a bare 'office': an Ashby form appends the role's office/remote blurb
+      # to the label ("Where are you currently based (please include time zone)
+      # … someone based near our Austin office …"), and a bare 'office' exclude
+      # made that genuine city question `unclassified`, escalating it to the
+      # sub-agent for a 26-second round trip. Office ATTENDANCE is what must not
+      # be mistaken for a city question, so the exclude now names it.
+      - '(?:work|be|working)\s+(?:in|from|at)\s+(?:the\s+|our\s+|an\s+)?(?:office|on-?site)'
+      - 'office\s+(?:days|attendance|presence|based)'
+      - '\bhybrid\b'
+      - '\bon-?site\b'
+      - '\bcommut'
       - '\bstate\b'
       - '\bcountry\b'
       - '\bprovince\b'
@@ -301,6 +369,23 @@ categories:
       key: candidate.state
     option_aliases:
       - ['karnataka', 'ka']
+
+  - id: location-timezone
+    priority: 31
+    sensitive: false
+    llm_allowed: false
+    question_patterns:
+      - 'time zone'
+      - 'timezone'
+      - 'utc offset'
+      - 'gmt offset'
+      - 'which time zone'
+    excludes: []
+    answer:
+      source: profile
+      key: location.timezone
+    option_aliases:
+      - ['ist', 'ist utc 5 30', 'gmt 5 30', 'utc 5 30', 'asia kolkata']
 
   - id: location-country
     priority: 32
@@ -332,7 +417,11 @@ categories:
       - '\blocation\b'
     excludes:
       - 'relocat'
-      - 'office'
+      - '(?:work|be|working)\s+(?:in|from|at)\s+(?:the\s+|our\s+|an\s+)?(?:office|on-?site)'
+      - 'office\s+(?:days|attendance|presence|based)'
+      - '\bhybrid\b'
+      - '\bon-?site\b'
+      - '\bcommut'
     answer:
       source: profile
       key: candidate.location
@@ -389,8 +478,9 @@ categories:
       - 'company'
       # "Referral name" / "referrer name" is not the candidate's name; without
       # this the broad \bname\b pattern claimed it and the candidate's own name
-      # was typed into a referrer field.
-      - 'refer'
+      # was typed into a referrer field. It must be \brefer… and not a bare
+      # 'refer', which also vetoed "preferred name" (p-REFER-red).
+      - '\brefer(?:r|ence)'
       - 'manager'
       - 'reference'
       - 'emergency'
@@ -420,6 +510,8 @@ categories:
     llm_allowed: false
     question_patterns:
       - 'email address'
+      - '\bemail\b'
+      - 'e mail'
       - 'phone number'
       - 'mobile number'
       - 'contact number'
@@ -443,6 +535,7 @@ categories:
       - 'your linkedin'
       - 'github (profile|url|link|handle|username)'
       - 'your github'
+      - '\bgithub\b'
       - '\bportfolio\b'
       - 'portfolio (url|link|website)'
       - 'link to your portfolio'
@@ -472,6 +565,22 @@ categories:
     option_aliases: []
 
   # ---- Employment context ----
+  - id: essay-why-leave
+    priority: 45
+    sensitive: false
+    llm_allowed: true
+    question_patterns:
+      - 'why are you leaving'
+      - 'why do you want to leave'
+      - 'reason for leaving'
+      - 'why did you leave'
+      - 'why are you looking (?:for|to leave)'
+      - 'what prompted you to look'
+    excludes: []
+    answer:
+      source: planner
+    option_aliases: []
+
   - id: current-company
     priority: 50
     sensitive: false
@@ -480,6 +589,10 @@ categories:
       - 'current employer'
       - 'current company'
       - 'current organization'
+      - 'most recent employer'
+      - 'recent employer'
+      - 'last employer'
+      - 'previous employer'
       - 'currently (work|working|employed)'
       - 'where are you currently employed'
       - 'where were you last employed'
@@ -553,6 +666,30 @@ categories:
     answer:
       source: profile
       key: candidate.demographics.earliest_start_date
+    option_aliases: []
+
+  - id: salary-current
+    priority: 64
+    sensitive: false
+    llm_allowed: false
+    question_patterns:
+      - 'current (?:salary|compensation|ctc|package|pay)'
+      - 'present salary'
+      - 'salary history'
+      - 'what (?:is|was) your (?:current )?(?:salary|compensation|ctc)'
+    excludes:
+      # "What is your salary expectation?" starts with the same words as a
+      # current-salary question; expectation/desired/target wording belongs to
+      # salary-expectation, and answering it from an absent salary history left
+      # a required field blank.
+      - 'expect'
+      - 'desired'
+      - 'target'
+      - 'range'
+      - 'looking for'
+    answer:
+      source: profile
+      key: candidate.demographics.current_salary
     option_aliases: []
 
   - id: salary-expectation
@@ -633,6 +770,35 @@ categories:
       - 'discipline'
       - 'specialization'
       - 'concentration'
+    excludes: []
+    answer:
+      source: cv
+    option_aliases: []
+
+  - id: education-graduation-year
+    priority: 73
+    sensitive: false
+    llm_allowed: false
+    question_patterns:
+      - 'graduation year'
+      - 'year did you graduate'
+      - 'when did you graduate'
+      - 'year of graduation'
+      - 'expected graduation'
+      - 'graduated'
+    excludes: []
+    answer:
+      source: cv
+    option_aliases: []
+
+  - id: education-gpa
+    priority: 74
+    sensitive: false
+    llm_allowed: false
+    question_patterns:
+      - '\bgpa\b'
+      - '\bcgpa\b'
+      - 'grade point average'
     excludes: []
     answer:
       source: cv
@@ -904,6 +1070,8 @@ categories:
       - 'how did you (?:first|originally) hear'
       - 'where did you (?:first|originally) hear'
       - 'how did you know'
+      - 'how did you learn'
+      - 'learn about this (?:job|opening|role|opportunity)'
       - 'heard about'
       - 'hear about (?:us|this|the)'
       - 'first learn about'
@@ -998,7 +1166,7 @@ categories:
     question_patterns:
       - 'cover letter'
       - 'additional information'
-      - 'anything else (you|you d|you would|you want)'
+      - 'anything else'
       - 'anything you want to share'
     excludes:
       - 'upload'
@@ -1046,7 +1214,11 @@ categories:
     llm_allowed: false
     question_patterns:
       - 'previously (?:been )?employed'
+      - 'previously worked'
+      - '(?:have|were) you (?:ever )?(?:been )?employed by .{1,100} (?:in the past|previously|before)'
+      - '(?:have|were) you (?:ever )?worked for .{1,100} (?:in the past|previously|before)'
       - 'worked (here|for us|at this company) before'
+      - 'worked (?:here|for us|at this company) previously'
       - 'former employee'
       - 'prior employment'
     excludes: []
@@ -1105,6 +1277,80 @@ categories:
       key: form_answers.age_18_plus
     option_aliases:
       - ['yes', 'i am 18 years of age or older', 'i am at least 18 years old']
+
+  - id: misc-security-clearance
+    priority: 116
+    sensitive: false
+    llm_allowed: false
+    question_patterns:
+      - 'security clearance'
+      - 'clearance level'
+      - 'active clearance'
+      - 'top secret'
+      - 'ts sci'
+      - 'government clearance'
+    excludes: []
+    answer:
+      source: profile
+      key: form_answers.security_clearance
+    option_aliases:
+      - ['no', 'no clearance', 'none', 'i do not have a security clearance']
+      - ['yes', 'yes i hold an active clearance']
+
+  - id: misc-accommodations
+    priority: 117
+    sensitive: true
+    llm_allowed: false
+    question_patterns:
+      - 'accommodation'
+      - 'reasonable adjustment'
+      - 'require any adjustments'
+      - 'need any adjustments'
+    excludes:
+      - 'without accommodation'
+      - 'without sponsorship'
+    answer:
+      source: profile
+      key: form_answers.accommodations
+    option_aliases:
+      - ['no', 'no i do not require accommodations', 'none']
+      - ['yes', 'yes i require accommodations']
+
+  - id: misc-relatives
+    priority: 118
+    sensitive: false
+    llm_allowed: false
+    question_patterns:
+      - 'relative'
+      - 'family member'
+      - 'related to (?:anyone|an employee)'
+      - 'work with a relative'
+      - 'relationship with (?:an? )?(?:existing |current )?(?:company )?employee'
+      - '(?:employee|staff member).{0,80}(?:relationship|family member|relative|conflict of interest)'
+      - 'relationship.{0,80}(?:human resources|hr review|approval)'
+      - 'conflict of interest with (?:an? )?(?:employee|staff member)'
+    excludes: []
+    answer:
+      source: profile
+      key: form_answers.relatives
+    option_aliases:
+      - ['no', 'none', 'none of the above', 'no relatives', 'no qualifying relationships', 'no i do not have any relatives working here']
+      - ['yes']
+
+  - id: reference-contact
+    priority: 119
+    sensitive: false
+    llm_allowed: false
+    question_patterns:
+      - 'reference (?:name|email|phone|contact|details|information)'
+      - 'references? (?:name|email|phone|contact|details)'
+      - 'list (?:of )?(?:two |three |2 |3 )?references'
+      - 'professional references'
+      - 'provide references'
+    excludes: []
+    answer:
+      source: none
+    option_aliases: []
 
   # ---- Terminal fallback ----
   - id: unclassified

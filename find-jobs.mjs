@@ -38,6 +38,7 @@ import { join } from 'node:path';
 import * as yaml from 'js-yaml';
 import { getCareerOpsRoot } from './path-resolver.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
+import { loadCandidateProfile } from './lib/candidate-profile.mjs';
 import { buildTitleFilter, matchedTitleKeywords } from './scan.mjs';
 
 const ROOT = getCareerOpsRoot();
@@ -49,13 +50,17 @@ const SCAN_HISTORY = join(ROOT, 'data/scan-history.tsv');
 const DEFAULTS = { count: 5, since: 14, shortlist: 3, jdTimeoutMs: 15000, jdConcurrency: 6 };
 
 function parseArgs(argv) {
-  const out = { count: null, since: DEFAULTS.since, keywords: [], noScan: false, json: false, dryRun: false, locationMode: 'outside-india' };
+  const out = { count: null, since: DEFAULTS.since, keywords: [], noScan: false, json: false, dryRun: false, locationMode: 'outside-india', portal: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--no-scan') out.noScan = true;
     else if (arg === '--dry-run') out.dryRun = true;
     else if (arg === '--json') out.json = true;
     else if (arg.toLowerCase() === 'india') out.locationMode = 'india';
+    else if (arg === '--portal' || arg === '--ats') out.portal = (argv[++i] || '').toLowerCase();
+    else if (arg.startsWith('--portal=')) out.portal = arg.slice(9).toLowerCase();
+    else if (arg.startsWith('--ats=')) out.portal = arg.slice(6).toLowerCase();
+    else if (['lever', 'greenhouse', 'ashby', 'workday', 'smartrecruiters'].includes(arg.toLowerCase())) out.portal = arg.toLowerCase();
     else if (arg === '--since') out.since = positiveInt(argv[++i], '--since');
     else if (arg.startsWith('--since=')) out.since = positiveInt(arg.slice(8), '--since');
     else if (arg === '--keywords') out.keywords.push(...splitKeywords(argv[++i]));
@@ -276,7 +281,9 @@ function urlKey(url) {
 
 const REMOTE_RE = /\b(?:remote|worldwide|anywhere|global(?:ly)?|distributed team|work from home)\b/i;
 const WORLDWIDE_RE = /\b(?:worldwide|global(?:ly)?|anywhere|any country|fully remote|all locations)\b|\b(?:apj|apac|emea).*(?:apj|apac|emea|north america)\b/i;
+const WORLDWIDE_REMOTE_RE = /\b(?:worldwide|anywhere|any country|fully remote|all locations|global remote|remote globally)\b/i;
 const SPONSOR_RE = /\b(?:visa|work permit|work authori[sz]ation|sponsor(?:ship|ed|ing)?|relocat(?:e|ion)|blue card|skilled worker|tier 2|h-?1b|employment pass|s pass|global mobility)\b/i;
+const VISA_SPONSOR_RE = /\b(?:(?:visa|work visa|work permit|work authorization|immigration)\s+(?:sponsorship|sponsor(?:s|ed|ing)?|support|assistance)|sponsor(?:s|ed|ing)?\s+(?:a |the )?(?:work )?(?:visa|permit|h-?1b|h1b1)|sponsorship\s+(?:available|offered|provided|for (?:a )?visa)|we\s+(?:can|will|do)\s+sponsor|h-?1b\s+sponsorship|employment pass sponsorship|skilled worker visa sponsorship|blue card sponsorship)\b/i;
 const SENIORITY_RE = /\b(?:senior|lead)\b/i;
 const INDIA_LOCATION_RE = /\b(?:india|bengaluru|bangalore|hyderabad|pune|gurgaon|gurugram|noida|mumbai|chennai|delhi)\b/i;
 
@@ -398,24 +405,33 @@ export function parseRequiredYears(text) {
   };
 }
 
-function jdVerdict(entry, jd) {
-  // Zero-Lever policy: Lever boards require manual application and lack ATS API automation
-  if (entry.url.includes('lever.co')) {
-    return { ok: false, reason: 'zero-lever policy (Ashby and Greenhouse preferred)' };
+export function jdVerdict(entry, jd, candidateProfile = {}) {
+  // Stale posting check: reject postings explicitly older than 60 days
+  if (entry.postedDate) {
+    const daysAgo = Math.floor((Date.now() - Date.parse(`${entry.postedDate}T00:00:00Z`)) / (1000 * 60 * 60 * 24));
+    if (daysAgo > 60) {
+      return { ok: false, reason: `posting is ${daysAgo} days old (>60d stale)` };
+    }
   }
-  // Clearance / Government restriction
-  if (/\b(?:security clearance|us citizen(?:ship)?|polygraph|us government|active ts\/sci)\b/i.test(`${entry.title} ${jd}`)) {
+  // Clearance / Government restriction: title indicator or mandatory JD requirement
+  if (/\b(?:us government|defense|ts\/sci|polygraph)\b/i.test(entry.title)) {
+    return { ok: false, reason: 'requires government clearance (title)' };
+  }
+  if (/\b(?:must have|must hold|requires?|mandatory)\s+(?:an?\s+)?(?:active\s+)?(?:ts\/sci|polygraph|security clearance)\b|\b(?:us citizenship (?:is )?required|must be a us citizen)\b/i.test(jd)) {
     return { ok: false, reason: 'requires citizenship / security clearance' };
   }
   const haystack = `${entry.title} ${entry.location} ${jd}`;
   const locationKnown = hasLocationSignal(entry.location);
-  const remote = REMOTE_RE.test(entry.location);
+  const remote = REMOTE_RE.test(entry.location) || (!locationKnown && REMOTE_RE.test(jd));
   const yoe = parseRequiredYears(jd);
   if (yoe && yoe.minLo > 5) {
     return { ok: false, reason: `requires ${yoe.minLo}+ years (outside 1-5 YOE)` };
   }
   const sponsored = SPONSOR_RE.test(haystack);
-  const worldwide = WORLDWIDE_RE.test(entry.location);
+  const visaSponsorship = VISA_SPONSOR_RE.test(haystack);
+  const worldwideRemote = WORLDWIDE_REMOTE_RE.test(entry.location) || (
+    /\b(?:remote|work from home)\b[^.!?\n]{0,80}\b(?:worldwide|global|anywhere|any country)\b|\b(?:worldwide|global|anywhere|any country)\b[^.!?\n]{0,80}\b(?:remote|work from home)\b/i.test(jd)
+  );
   // A known onsite role in a blocked location is out regardless of wording.
   if (locationKnown && !remote && POLICY.blockedOnsite.test(entry.location)) {
     return { ok: false, reason: `onsite in a blocked location (${entry.location.slice(0, 50)})` };
@@ -425,6 +441,14 @@ function jdVerdict(entry, jd) {
     return { ok: false, reason: 'explicitly refuses visa sponsorship' };
   }
 
+  // Candidate-specific requirement: international or region-restricted roles
+  // must explicitly support sponsorship. Truly worldwide remote roles are a
+  // separate valid path because they do not require relocating for employment.
+  const requireSponsorOrWorldwide = candidateProfile.raw?.job_search?.require_sponsorship_or_worldwide_remote !== false;
+  if (candidateProfile.sponsorshipRequired && requireSponsorOrWorldwide && !visaSponsorship && !worldwideRemote) {
+    return { ok: false, reason: 'no explicit sponsorship or worldwide-remote eligibility signal' };
+  }
+
   const inPreferredHub = POLICY.preferred.test(entry.location);
   // An onsite role outside preferred hubs with no sponsorship signal is rejected.
   // Within preferred hubs (e.g. Dublin, Amsterdam, London, Berlin), tier-1 tech employers sponsor unless explicitly refusing.
@@ -432,7 +456,7 @@ function jdVerdict(entry, jd) {
     return { ok: false, reason: 'onsite role outside preferred hubs with no visa-sponsorship signal' };
   }
   // Country-bound remote outside preferred hubs
-  if (locationKnown && remote && !worldwide && !sponsored && !inPreferredHub) {
+  if (locationKnown && remote && !worldwideRemote && !sponsored && !inPreferredHub) {
     return { ok: false, reason: 'remote restricted to a specific country with no sponsorship signal' };
   }
   if (remote && jd) {
@@ -445,7 +469,19 @@ function jdVerdict(entry, jd) {
     ok: true,
     yoe: yoe ? `${yoe.minLo}${yoe.hi ? `-${yoe.maxHi}` : '+'} yrs` : 'unspecified',
     locationUnverified: !locationKnown,
+    sponsorshipVerified: visaSponsorship || worldwideRemote,
   };
+}
+
+export function excludedByProfileTitle(entry, candidateProfile) {
+  const terms = candidateProfile.raw?.job_search?.exclude_title_terms;
+  if (!Array.isArray(terms)) return false;
+  return terms.some(term => {
+    const value = String(term || '').trim();
+    if (!value) return false;
+    const pattern = new RegExp(`\\b${escapeRegex(value).replace(/\\ /g, '\\\\s+')}\\b`, 'i');
+    return pattern.test(entry.title);
+  });
 }
 
 function calculateShortlistScore(entry, jdVerdict) {
@@ -536,6 +572,7 @@ function loadAppliedCompanies() {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const { titleFilter, findJobs, defaults } = loadConfig();
+  const candidateProfile = loadCandidateProfile(ROOT);
   POLICY = {
     preferred: listRegex(findJobs.preferred_locations, DEFAULT_PREFERRED_HUBS),
     // India is the only explicit location override; otherwise exclude India.
@@ -570,15 +607,28 @@ async function main() {
       const daysAgo = Math.floor((Date.now() - Date.parse(`${entry.postedDate}T00:00:00Z`)) / (1000 * 60 * 60 * 24));
       return daysAgo <= since;
     });
-  } else if (!args.noScan) {
+  } else {
     candidates = candidates.filter(entry => {
       if (!entry.postedDate) return true;
       const daysAgo = Math.floor((Date.now() - Date.parse(`${entry.postedDate}T00:00:00Z`)) / (1000 * 60 * 60 * 24));
       return daysAgo <= since;
     });
   }
+
+  if (args.portal) {
+    candidates = candidates.filter(entry => {
+      const url = entry.url.toLowerCase();
+      if (args.portal === 'lever') return url.includes('lever.co');
+      if (args.portal === 'greenhouse') return url.includes('greenhouse.io');
+      if (args.portal === 'ashby') return url.includes('ashbyhq.com');
+      if (args.portal === 'workday') return url.includes('myworkdayjobs.com');
+      return url.includes(args.portal);
+    });
+  }
   if (!candidates.length) {
     console.error('No new postings matched. Try a longer window: node find-jobs.mjs 5 --since 30');
+    if (!args.dryRun) writeFileSync(FOUND, '[]\n');
+    if (args.json) process.stdout.write(`${JSON.stringify({ found: [], rejected: [], receipt })}\n`);
     if (!args.json) console.log('No new postings matched.');
     return;
   }
@@ -590,6 +640,7 @@ async function main() {
   const passesTitleFilter = buildTitleFilter(titleFilter);
   const ranked = candidates
     .filter(entry => !appliedCompanies.has(entry.company.toLowerCase()))
+    .filter(entry => !excludedByProfileTitle(entry, candidateProfile))
     .filter(entry => passesTitleFilter(entry.title))
     .filter(entry => locationMatchesMode(entry.location, args.locationMode))
     .map(entry => {
@@ -606,26 +657,66 @@ async function main() {
   console.error(`Checking ${shortlist.length} shortlisted postings (ATS JD API, no browser)...`);
   const checked = await mapPool(shortlist, defaults.jdConcurrency, async (entry) => {
     const jd = await fetchJd(entry.url, defaults.jdTimeoutMs);
-    return { ...entry, jd, verdict: jdVerdict(entry, jd) };
-  });
+    const candidate = { ...entry, jd };
+    const verdict = jdVerdict(candidate, jd, candidateProfile);
+    const fit = verdict.ok ? calculateShortlistScore(candidate, verdict) : null;
+    return { ...candidate, verdict, fitScore: fit?.score ?? -1, fitRationale: fit?.rationale || '' };
+  }).then(entries => entries.sort((a, b) =>
+    b.fitScore - a.fitScore || b.score - a.score
+  ));
 
   const accepted = [];
   const companyCounts = new Map();
+  // Pass 1: Diverse companies (max 1 per company)
   for (const entry of checked) {
     if (!entry.verdict.ok) continue;
     const c = entry.company.toLowerCase();
-    const currentCount = companyCounts.get(c) || 0;
-    if (currentCount >= 1) continue;
-    companyCounts.set(c, currentCount + 1);
+    if (companyCounts.has(c)) continue;
+    companyCounts.set(c, 1);
     accepted.push(entry);
     if (accepted.length >= count) break;
+  }
+  // Pass 2: If we still need more jobs to reach count, fill up with other top roles from best companies (max 2 per company)
+  if (accepted.length < count) {
+    for (const entry of checked) {
+      if (!entry.verdict.ok) continue;
+      if (accepted.some(a => a.url === entry.url)) continue;
+      const c = entry.company.toLowerCase();
+      const current = companyCounts.get(c) || 0;
+      if (current >= 2) continue;
+      companyCounts.set(c, current + 1);
+      accepted.push(entry);
+      if (accepted.length >= count) break;
+    }
   }
   const rejected = checked.filter(entry => !entry.verdict.ok);
 
   if (!accepted.length) {
     console.error('Scan found matches, but none passed the 1-5 YOE / sponsorship checks.');
+    if (!args.dryRun) writeFileSync(FOUND, '[]\n');
+    if (args.json) process.stdout.write(`${JSON.stringify({ found: [], rejected: rejected.map(e => ({ company: e.company, title: e.title, reason: e.verdict.reason })), receipt })}\n`);
     if (!args.json) console.log('No suitable new postings.');
     return;
+  }
+
+  /** Detect the ATS provider from a URL for display purposes. */
+  function atsLabel(url) {
+    if (/greenhouse\.io/i.test(url)) return 'Greenhouse';
+    if (/ashbyhq\.com/i.test(url)) return 'Ashby';
+    if (/lever\.co/i.test(url)) return 'Lever';
+    if (/myworkdayjobs\.com/i.test(url)) return 'Workday';
+    if (/smartrecruiters\.com/i.test(url)) return 'SmartRecruiters';
+    if (/bamboohr\.com/i.test(url)) return 'BambooHR';
+    if (/breezy\.hr/i.test(url)) return 'Breezy';
+    if (/teamtailor\.com/i.test(url)) return 'TeamTailor';
+    if (/feishu\.cn/i.test(url)) return 'Feishu';
+    if (/phenom\.people/i.test(url)) return 'Phenom';
+    if (/recruitee\.com/i.test(url)) return 'Recruitee';
+    if (/personio\.(de|com)/i.test(url)) return 'Personio';
+    if (/solid\.jobs/i.test(url)) return 'SolidJobs';
+    if (/wellfound\.com/i.test(url)) return 'Wellfound';
+    if (/lever\.co/i.test(url)) return 'Lever';
+    return 'ATS';
   }
 
   const batch = accepted.map((entry, i) => {
@@ -637,6 +728,7 @@ async function main() {
       role: entry.title,
       title: entry.title,
       url: entry.url,
+      ats: atsLabel(entry.url),
       location: entry.location || 'Not specified',
       posted_date: entry.postedDate || 'Recent',
       shortlist_score: shortlistScore,
@@ -655,10 +747,15 @@ async function main() {
     return;
   }
 
-  console.log(`\n${batch.length} new job${batch.length === 1 ? '' : 's'} ${args.dryRun ? '(dry run — last-found-jobs.json unchanged)' : 'staged in data/last-found-jobs.json'}\n`);
+  // Summarise ATS provider breakdown
+  const atsCounts = {};
+  for (const job of batch) { atsCounts[job.ats] = (atsCounts[job.ats] || 0) + 1; }
+  const atsBreakdown = Object.entries(atsCounts).map(([k, v]) => `${k}×${v}`).join(', ');
+
+  console.log(`\n${batch.length} new job${batch.length === 1 ? '' : 's'} ${args.dryRun ? '(dry run — last-found-jobs.json unchanged)' : 'staged in data/last-found-jobs.json'} [${atsBreakdown}]\n`);
   for (const job of batch) {
     console.log(`[${job.index}] ${job.company} — ${job.role}`);
-    console.log(`    Location: ${job.location}${job.location_unverified ? ' (unverified — check the posting)' : ''}`);
+    console.log(`    Location: ${job.location}${job.location_unverified ? ' (unverified — check the posting)' : ''} | ATS: ${job.ats}`);
     console.log(`    Posted: ${job.posted_date} | Shortlist Chance: ${job.shortlist_score}/5.0`);
     console.log(`    Score rationale: ${job.score_rationale}`);
     console.log(`    YOE: ${job.yoe} | ${job.reason}`);

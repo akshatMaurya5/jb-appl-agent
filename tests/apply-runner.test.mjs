@@ -25,15 +25,30 @@ try {
     '- [ ] https://jobs.ashbyhq.com/acme/111 — Acme (SWE, duplicate URL across sources)',
   ].join('\n'));
 
-  test('readTargets merges the discovery batch and Pending URLs, deduped by URL', () => {
+  test('readTargets uses the latest discovery batch and does not append stale pipeline candidates', () => {
     const targets = readTargets();
-    assert.equal(targets.length, 3, '2 found + 1 new pending; duplicate and checked rows dropped');
+    assert.equal(targets.length, 2, 'only the two current discovery results are eligible');
     const acme = targets.find(target => target.company === 'Acme');
     assert.equal(acme.role, 'SWE');
     assert.equal(acme.url, 'https://jobs.ashbyhq.com/acme/111');
-    const gamma = targets.find(target => target.url.includes('lever.co/gamma'));
-    assert.equal(gamma.company, 'Gamma');
-    assert.equal(gamma.role, 'Engineer, London, UK');
+    assert.equal(targets.some(target => target.company === 'Gamma'), false);
+  });
+
+  test('an empty latest discovery list does not revive raw pending pipeline jobs', () => {
+    writeFileSync(join(root, 'data/last-found-jobs.json'), '[]\n');
+    assert.deepEqual(readTargets(), []);
+  });
+
+  test('pipeline entries remain a fallback when no discovery list exists', () => {
+    const found = join(root, 'data/last-found-jobs.json');
+    rmSync(found, { force: true });
+    const targets = readTargets();
+    assert.equal(targets.length, 2);
+    assert.deepEqual(targets.map(target => target.company).sort(), ['Acme', 'Gamma']);
+    writeFileSync(found, JSON.stringify([
+      { index: 1, name: 'Acme', company: 'Acme', role: 'SWE', url: 'https://jobs.ashbyhq.com/acme/111' },
+      { index: 2, name: 'Beta', company: 'Beta', role: 'PM', url: 'https://job-boards.greenhouse.io/beta/jobs/222' },
+    ]));
   });
 
   test('readTargets tolerates missing source files', () => {
