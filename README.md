@@ -1,89 +1,186 @@
-# Autonomous AI Job Application Agent
+# Autonomous AI Job Application & Career Operations Agent
 
-An end-to-end autonomous job search, matching, application, and recruiter outreach agent. Built for software engineers to discover vetted opportunities, bypass tedious ATS forms, solve email OTP codes, track pipeline velocity, and conduct recruiter outreach completely on your local machine.
-
----
-
-## Key Capabilities
-
-- **Zero-Token ATS Scanner**: Discovers fresh postings across Greenhouse, Ashby, Lever, Workday, SmartRecruiters, and iCIMS directly from public ATS datasets and RSS feeds.
-- **Strict Matching & Eligibility**: Enforces a strict 1-5 Years of Experience (YOE) policy, verifies worldwide remote status or explicit international visa sponsorship, and scores roles by interview probability.
-- **Multi-Agent Form Planning**: Grounded answer generation for essay questions, coding experience, system design, and quantitative high school/degree metrics across Antigravity CLI, Codex, OpenCode, and Claude Code.
-- **Autonomous Browser Submission**: Playwright Chromium automation attaches your master CV, populates every single-line, textarea, and React-Select dropdown, handles multi-page application flows, and resolves 2FA verification codes automatically.
-- **Recruiter Outreach Tooling**: Cold email generator and batch sender with automated Mail.app / SMTP delivery, tracking sent outreach and bounced contacts locally.
-- **Interactive Visual Dashboard**: Real-time pipeline visualizer (`tracker-dashboard.html`) to monitor status transitions, score distributions, and application progress.
+An autonomous, end-to-end software engineering job search, evaluation, application submission, and recruiter outreach engine. Built to eliminate manual job hunting by discovering vetted engineering opportunities, verifying strict eligibility and visa requirements, generating grounded answers to technical questionnaires, auto-filling complex ATS portals via Playwright, solving 2FA email verification codes in real-time, and conducting personalized recruiter cold email outreach completely on your local machine.
 
 ---
 
-## Privacy and Data Security
+## Architecture Overview
 
-Your personal data, job search records, and recruiter databases stay strictly local and are **never** committed to GitHub:
-
-- **Candidate Facts**: `config/profile.yml`, `cv.md`, `article-digest.md`, `portals.yml` (Gitignored)
-- **Application Database**: `data/*` including `data/applications.md`, `data/pipeline.md`, `data/scan-history.tsv`, `data/apply-runs/` (Gitignored)
-- **Recruiter Outreach Database**: `job-emailer/data/*` including `inventory.json`, `sent-history.tsv`, `bounced-contacts.tsv` (Gitignored)
-- **Environment Secrets**: `.env`, `job-emailer/.env` (Gitignored)
-
-Only generic code, CLI tools, tests, and configuration templates exist in the repository.
+```mermaid
+flowchart TD
+    A["Public ATS Endpoints & RSS Feeds<br/>(Greenhouse, Ashby, Lever, Workday, iCIMS)"] --> B["Discovery Engine (find-jobs.mjs)<br/>Zero-Token ATS Scanner"]
+    B --> C{"Eligibility & Fit Gate<br/>1-5 YOE Policy & Visa Sponsorship"}
+    C -- "Rejected" --> D["Logged to data/scan-history.tsv"]
+    C -- "Approved (Score >= 4.0/5)" --> E["Staged in data/last-found-jobs.json"]
+    
+    E --> F["4-Tier Answer Engine (form-answer-engine.mjs)"]
+    F --> G["Tier 1: Explicit Company Overrides"]
+    F --> H["Tier 2: Profile & Category Mappings"]
+    F --> I["Tier 3: FAQ Exact & Similarity Match"]
+    F --> J["Tier 4: Multi-Agent Form Planner<br/>(Antigravity / Codex / OpenCode / Claude)"]
+    
+    G & H & I & J --> K["Browser Automation Engine (autofill.mjs)<br/>Visible Playwright Chromium"]
+    K --> L["Candidate Personal Details & Resume Upload"]
+    K --> M["Technical Essay Answers & Dropdown Selection"]
+    K --> N{"2FA Email Verification Required?"}
+    N -- "Yes" --> O["Mail.app / IMAP OTP Reader<br/>(fetch-verification-code-mail.py)"]
+    O --> K
+    N -- "No" --> P["Submission & Verification Loop"]
+    
+    P --> Q["Application Tracker (data/applications.md)"]
+    Q --> R["Interactive Dashboard (tracker-dashboard.html)"]
+    
+    E --> S["Recruiter Cold Outreach Suite (job-emailer/)"]
+    S --> T["Recruiter Finding & Pattern Resolution"]
+    S --> U["Personalized Email Generation & SMTP/Mail Delivery"]
+    U --> V["Local Sent History & Bounce Tracking"]
+```
 
 ---
 
-## Prerequisites
+## Core Subsystems
 
+### 1. ATS Discovery and Eligibility Engine
+- **Zero-Token Direct ATS Queries**: Fetches live postings directly from 93+ employer ATS endpoints across Greenhouse, Ashby, Lever, Workday, SmartRecruiters, and iCIMS without burning LLM tokens.
+- **Strict 1-5 Years of Experience (YOE) Gate**: Analyzes job titles and retrieves raw job description text via ATS APIs (`fetch-jd.mjs`) to disqualify senior roles requiring >5 YOE or junior roles requiring 0 YOE.
+- **International Visa Sponsorship and Remote Verification**: Strictly verifies that international opportunities outside the candidate's resident country explicitly provide visa sponsorship or are truly open to worldwide remote candidates. Country-restricted remote roles (such as US-only or UK-only) without sponsorship are automatically disqualified.
+- **Scoring Algorithm**: Rates each role from `0.0` to `5.0` based on tech stack alignment (Go, Java, Python, Node.js, TypeScript, Kafka, Distributed Systems), experience suitability, and interview probability.
+
+### 2. The 4-Tier Form Answer Engine
+Application forms present diverse and unpredictable questions. The answer resolution engine processes every field through four cascading tiers:
+- **Tier 1 (Company Overrides)**: Direct per-company answers specified in `config/profile.yml`.
+- **Tier 2 (Category Deterministic Engine)**: Maps standardized fields using `templates/form-categories.yml` to profile facts: contact details, notice periods (e.g. 30 days), salary expectations, current location, legal attestations, and demographic declarations.
+- **Tier 3 (FAQ Exact & Semantic Matching)**: Reuses validated answers from `FAQS.md` for historical questions with sensitive gating.
+- **Tier 4 (Multi-Agent Form Planner)**: Dispatches complex, open-ended technical essays to the active CLI agent (Antigravity, Codex, OpenCode, or Claude Code). Answers are strictly grounded in candidate facts from `cv.md` and `config/profile.yml` to prevent hallucination.
+
+### 3. Autonomous Playwright Browser Engine
+- **Intelligent DOM Navigation**: Handles single-page forms, multi-step job wizards, custom React-Select comboboxes, custom file-upload buttons, and radio groups.
+- **Resume Attachment**: Attaches the master CV PDF from your configured local path directly into file inputs or dropzones.
+- **Safety Modes**:
+  - `--prepare-only`: Opens the visible browser window, attaches the resume, fills all textareas and dropdowns, and halts before submission, allowing candidate visual review.
+  - End-to-End Submission: Submits the form, monitors the DOM for confirmation messages or redirect URLs, and logs submission proof.
+- **Failure Artifact Capture**: If an application encounters an unexpected layout or anti-bot checkpoint, it captures diagnostic screenshots, HTML snapshots, and field inventories in `data/apply-runs/`.
+
+### 4. Real-Time 2FA and Email OTP Resolution
+- Portals such as Workday and Ashby frequently require a 6-digit or 8-digit verification code sent to the candidate's email before accepting an application.
+- `tools/fetch-verification-code-mail.py` communicates with the local macOS Mail.app via AppleScript (or IMAP over TLS) to detect the latest verification email, parse the authentication code via regex, and return it to Playwright to proceed without manual user intervention.
+
+### 5. Recruiter Cold Email Outreach Suite (`job-emailer/`)
+- **Pattern-Based Email Resolution**: Resolves recruiter email formats (e.g. `first.last@company.com`, `first@company.com`) using company domains.
+- **Enrichment Integration**: Optional integration with Apollo and Prospeo APIs to source verified engineering recruiters and talent acquisition leads.
+- **Tailored Outreach Drafting**: Generates concise, professional cold outreach emails referencing the candidate's backend experience, distributed systems scale, and portfolio links.
+- **Delivery and Tracking**: Dispatches emails via local macOS Mail.app or SMTP with human-like randomized delays to protect domain reputation. Records sent messages and bounces locally.
+
+### 6. Pipeline Tracking and Interactive Dashboard
+- **Application Ledger**: Tracks every application row in `data/applications.md` with timestamps, job title, company name, match score, report links, and application status.
+- **Interactive UI Dashboard**: Launch `./tracker-dashboard.sh` or open `tracker-dashboard.html` to visualize application velocity, conversion funnel stages (Applied, Screen, Interview, Offer, Rejected), and company breakdowns.
+- **Status Updates**: Update application states canonically using `node set-status.mjs <Company> <State>`.
+
+---
+
+## Privacy and Data Security Guarantee
+
+Your personal data, job search activity, and recruiter outreach databases remain 100% private to your machine and are **never** committed or pushed to remote repositories:
+
+| Category | Local File / Directory | Git Status |
+| :--- | :--- | :--- |
+| **Candidate Profile** | `config/profile.yml` | Gitignored |
+| **Master Resume** | `cv.md`, PDF CV files | Gitignored |
+| **Application Tracker** | `data/applications.md` | Gitignored |
+| **Pending Jobs Queue** | `data/pipeline.md`, `data/last-found-jobs.json` | Gitignored |
+| **Scan History** | `data/scan-history.tsv` | Gitignored |
+| **Application Failure Artifacts** | `data/apply-runs/*` | Gitignored |
+| **Recruiter Contact Database** | `job-emailer/data/inventory.json`, `inventory.tsv` | Gitignored |
+| **Sent Outreach History** | `job-emailer/data/sent-history.tsv` | Gitignored |
+| **Bounced Contacts & OOO Logs** | `job-emailer/data/bounced-contacts.tsv`, `ooo-tracker.tsv` | Gitignored |
+| **API Keys & Secrets** | `.env`, `job-emailer/.env` | Gitignored |
+
+Only engine source code, CLI utilities, test suites, and sample templates are tracked in Git.
+
+---
+
+## System Requirements
+
+- **Operating System**: macOS, Linux, or Windows (WSL2 recommended)
 - **Node.js**: v20.0.0 or higher
-- **Playwright Chromium**: For browser autofill
-- **Python 3.10+**: For automated email OTP extraction (macOS Mail.app / IMAP)
-- **AI Coding CLI**: Antigravity CLI, Codex, OpenCode, or Claude Code
+- **Python**: v3.10 or higher (for email OTP resolver)
+- **Browser**: Playwright Chromium
+- **Coding CLI (Optional for Agent Planning)**: Antigravity CLI, Codex, OpenCode, or Claude Code
 
 ---
 
-## Quickstart Setup
+## Step-by-Step Setup Guide
 
-### 1. Install Dependencies
-
-Clone this repository and install the project dependencies:
+### Step 1: Clone Repository and Install Dependencies
 
 ```bash
+# Clone the repository
 git clone https://github.com/akshatMaurya5/jb-appl-agent.git
 cd jb-appl-agent
+
+# Install Node.js dependencies
 npm install
+
+# Install Playwright browser binaries
 npx playwright install chromium
 ```
 
-### 2. Configure Candidate Profile
+---
 
-Create your profile configuration from the provided template:
+### Step 2: Configure Candidate Profile
+
+Create your private profile configuration from the provided template:
 
 ```bash
 cp config/profile.template.yml config/profile.yml
 ```
 
-Edit `config/profile.yml` with your personal and professional details:
+Open `config/profile.yml` in your editor and configure your details:
 
 ```yaml
 candidate:
-  full_name: "Your Full Name"
+  full_name: "Jane Doe"
   title: "Backend / Software Engineer"
-  email: "your.email@example.com"
+  email: "jane.doe@example.com"
   phone: "+1-555-0199"
-  location: "Bengaluru, India"
-  city: "Bengaluru"
-  state: "Karnataka"
-  country: "India"
-  current_company: "Your Company"
-  resume_path: "/path/to/your/resume.pdf"  # Absolute path to your master resume PDF
-  linkedin: "https://linkedin.com/in/yourprofile"
-  github: "https://github.com/yourusername"
+  location: "San Francisco, CA, USA"
+  city: "San Francisco"
+  state: "California"
+  country: "United States"
+  address: "San Francisco, CA, United States"
+  postal_code: "94105"
+  resume_path: "/Users/janedoe/Desktop/Jane_Doe_CV.pdf"  # Absolute path to your master resume PDF
+  linkedin: "https://linkedin.com/in/janedoe"
+  github: "https://github.com/janedoe"
+  portfolio_url: "https://janedoe.dev"
+  
   demographics:
-    gender: "Man"
-    gender_identity: "Male"
+    gender: "Woman"
+    gender_identity: "Woman"
     transgender: "No"
     disability: "No"
-    ethnicity: "Asian"
-    race: "Asian"
+    neurodivergent: "No"
+    ethnicity: "White"
+    race: "White"
+    sexual_orientation: "Heterosexual"
     veteran_status: "No"
+    pronouns: "she/her/hers"
+    years_of_experience: 3.5
     notice_period: "30 days"
-    years_of_experience: 2.5
+    earliest_start_date: "30 days notice period"
+    previously_employed: "No"
+    non_compete: "No"
+    referral_source: "Company Career Page"
+    manager_notified: "Yes"
+
+  education:
+    university: "University of California, Berkeley"
+    degree: "Bachelor of Science"
+    major: "Computer Science"
+    city: "Berkeley"
+    country: "United States"
+    start_year: 2017
+    end_year: 2021
 
 target_roles:
   experience_range:
@@ -94,86 +191,118 @@ target_roles:
     - "Backend Engineer"
     - "Software Engineer"
     - "Distributed Systems Engineer"
-    - "Site Reliability Engineer (SRE)"
+    - "Go Engineer / Golang Developer"
+    - "Java Backend Engineer"
     - "Platform / Infrastructure Engineer"
+    - "Site Reliability Engineer (SRE)"
+    - "Member of Technical Staff (MTS)"
 
 location:
-  base_country: "India"
-  needs_sponsorship: true
+  base_country: "United States"
+  needs_sponsorship: false
   work_authorization:
     authorized_countries:
-      - "India"
+      - "United States"
 ```
 
-> **Note**: You can also run the interactive profile onboarding wizard:
-> ```bash
-> node setup-profile.mjs
-> ```
-
-### 3. Attach Master Resume PDF
-
-Ensure your master resume exists at the exact path configured under `candidate.resume_path` in `config/profile.yml` (e.g. `/Users/yourname/Desktop/Your_CV.pdf`). The browser automation attaches this file directly to every application.
+> **Interactive Wizard**: Alternatively, run `node setup-profile.mjs` to configure your profile through an interactive terminal questionnaire.
 
 ---
 
-## Operational Workflows
+### Step 3: Configure Master Resume PDF
 
-### 1. Discover Relevant Jobs
-
-Search for live engineering roles matching your profile, experience bounds, and visa/remote eligibility:
+Ensure your master resume exists at the exact path configured under `candidate.resume_path` in `config/profile.yml`:
 
 ```bash
-# Discover top jobs matching your profile
-node find-jobs.mjs 10
-
-# Filter by custom keywords or search within the last N days
-node find-jobs.mjs 15 --keywords "Go, Kafka, Distributed Systems" --since 2
+ls -la "/Users/janedoe/Desktop/Jane_Doe_CV.pdf"
 ```
 
-Results are scored out of 5 based on match probability and staged in `data/last-found-jobs.json`.
+The Playwright browser engine attaches this file automatically to the resume field in every application form.
 
-In the agent chat, you can also run:
+---
+
+### Step 4: Configure Email OTP Helper (Optional, for 2FA Sites)
+
+When applying to Workday or Ashby portals requiring verification codes:
+- **macOS Users**: Ensure macOS Mail.app is logged into the email account specified in `candidate.email`. The script will query Mail.app via AppleScript automatically.
+- **Non-macOS / IMAP Users**: Set IMAP credentials in `.env` if using a direct IMAP server connection:
+  ```env
+  EMAIL_IMAP_SERVER="imap.gmail.com"
+  EMAIL_IMAP_USER="your.email@example.com"
+  EMAIL_IMAP_PASSWORD="your-app-password"
+  ```
+
+---
+
+### Step 5: Configure Recruiter Outreach Suite (Optional)
+
+If using the cold outreach suite in `job-emailer/`:
+
+```bash
+cp job-emailer/.env.template job-emailer/.env
+```
+
+Configure your scraping and pattern API keys in `job-emailer/.env`:
+```env
+APOLLO_API_KEY="your-apollo-key"
+PROSPEO_API_KEY="your-prospeo-key"
+HUNTER_API_KEY=""
+```
+
+---
+
+## Operating Guide & CLI Commands
+
+### 1. Job Discovery
+
+Search for fresh engineering opportunities matching your profile:
+
+```bash
+# Scan and rank the top 10 matching jobs
+node find-jobs.mjs 10
+
+# Scan jobs posted in the last 2 days matching specific technologies
+node find-jobs.mjs 15 --keywords "Go, Distributed Systems, Kafka" --since 2
+
+# Search without re-running network ATS scans (uses existing staged data)
+node find-jobs.mjs 10 --no-scan
+```
+
+Jobs passing the 1-5 YOE and visa checks are saved to `data/last-found-jobs.json`.
+
+In the AI chat, simply run:
 ```bash
 /find-jobs
 ```
 
 ---
 
-### 2. Autonomous Job Application (Autofill)
+### 2. Autonomous Form Filling & Submission
 
-Launch the Playwright automation engine to prefill or submit applications:
+Launch the Playwright browser engine:
 
 ```bash
-# Apply to a single job URL
-node autofill.mjs "https://job-boards.greenhouse.io/company/jobs/123456"
+# Apply to a single specific job URL end-to-end
+node autofill.mjs "https://job-boards.greenhouse.io/canonical/jobs/1747487"
 
-# Apply to all newly discovered jobs from find-jobs
+# Apply to all newly discovered jobs sequentially
 node autofill.mjs all
 
-# Open and prefill applications on screen without submitting (for visual review)
+# Visual review mode: prefill forms on screen and keep the browser open without submitting
 node autofill.mjs all --prepare-only
 ```
 
-In the agent chat, you can run:
+In the AI chat:
 ```bash
-/apply-job <number>
-/apply-job all
+/apply-job 1       # Applies to job #1 from the last find-jobs list
+/apply-job all     # Applies to all jobs from the last find-jobs list
 ```
-
-#### What Autofill Does:
-1. Opens visible Chromium browser.
-2. Fills candidate personal details, addresses, URLs, and demographics.
-3. Attaches your master resume PDF.
-4. Generates and injects grounded responses to technical essay questions.
-5. Selects accurate combobox and dropdown options (React-Select, standard selects, radios).
-6. Automatically monitors incoming emails via `tools/fetch-verification-code-mail.py` to extract and inject 2FA OTP codes (for Workday and Ashby).
-7. Leaves the window open for manual review when running in prepare-only mode.
 
 ---
 
 ### 3. Background Autonomous Apply Loop
 
-To run an autonomous apply worker in the background that continuously consumes targets, handles cooldown periods, and captures diagnostic screenshots on failures:
+Run an autonomous daemon that continuously processes the application queue, respects cooldown windows, and records failures:
 
 ```bash
 node apply-runner.mjs
@@ -183,76 +312,92 @@ node apply-runner.mjs
 
 ### 4. Recruiter Cold Email Outreach
 
-The `job-emailer/` suite allows sending personalized outreach emails directly to hiring managers and recruiters:
+Run cold email workflows to reach hiring managers directly:
 
-1. Copy the environment configuration template:
-   ```bash
-   cp job-emailer/.env.template job-emailer/.env
-   ```
-2. Configure your API keys for Apollo or Prospeo (if using automated scraping).
-3. Generate or view the contact inventory:
-   ```bash
-   node job-emailer/generate-html-inventory.mjs
-   ```
-4. Run the interactive CLI or batch sending scripts:
-   ```bash
-   node job-emailer/cli.mjs
-   node job-emailer/batch-send-robust.mjs
-   ```
+```bash
+# Launch the interactive recruiter outreach CLI
+node job-emailer/cli.mjs
 
-All sent records and bounced emails are recorded in `job-emailer/data/` locally and are never pushed to GitHub.
+# Generate visual HTML contact inventory
+node job-emailer/generate-html-inventory.mjs
+
+# Run robust batch sender with randomized delays
+node job-emailer/batch-send-robust.mjs
+```
 
 ---
 
-### 5. Tracker Dashboard
+### 5. Application Tracking & Analytics
 
-View your application pipeline, submission velocity, and interview conversion stats:
+View and manage your pipeline:
 
 ```bash
+# Launch the local visual dashboard in your browser
 ./tracker-dashboard.sh
-```
 
-Or open `tracker-dashboard.html` in your browser.
+# Transition the state of an application canonically
+node set-status.mjs "Databricks" "Screen"
+node set-status.mjs "Wayfair" "Interview" --note "Technical round scheduled"
 
-To manually transition the state of a role in your tracker:
-```bash
-node set-status.mjs "Company Name" "Interview"
+# View pipeline lifetime stats and funnel conversion velocity
+node stats.mjs --summary
+node funnel-velocity.mjs --summary
 ```
 
 ---
 
-## Running Verification Tests
+## Verification & Testing
 
-Run the unit test suite across apply-runner, form engine, and visa policy filters:
+Verify that all subsystems, category planners, and eligibility filters are healthy:
 
 ```bash
 node --test tests/apply-runner.test.mjs tests/form-answer-engine.test.mjs tests/find-jobs-visa-policy.test.mjs
 ```
 
+All 20 core test suites should pass cleanly.
+
 ---
 
-## Directory Structure
+## Repository Structure
 
 ```text
-├── .agents/skills/            # Agent skills (/apply-job, /find-jobs, /career-ops)
+├── .agents/
+│   ├── agents/                     # Project agents (form-answer-planner, orchestrator)
+│   └── skills/                     # Agent skills (/apply-job, /find-jobs, /career-ops)
 ├── config/
-│   ├── profile.template.yml   # Template for personal profile configuration
-│   └── profile.yml            # Local candidate profile (gitignored)
-├── data/                      # Local tracker, pipeline, and scan history (gitignored)
-├── job-emailer/               # Cold outreach CLI and mailers (data gitignored)
+│   ├── profile.template.yml        # Public profile template
+│   └── profile.yml                 # Private candidate profile (gitignored)
+├── data/                           # Private tracker, pipeline, scan history (gitignored)
+├── job-emailer/                    # Recruiter cold email outreach suite
+│   ├── lib/                        # Email generators, pattern resolvers, mailers
+│   ├── data/                       # Outreach databases and sent history (gitignored)
+│   ├── .env.template               # Template for API keys
+│   └── cli.mjs                     # Interactive outreach CLI
 ├── lib/
-│   ├── candidate-profile.mjs  # Flat profile resolver
-│   ├── form-answer-engine.mjs # 4-tier answer resolution engine
-│   ├── option-matching.mjs    # Fuzzy and exact option selection
-│   └── question-context.mjs   # Clean question parsing
+│   ├── candidate-profile.mjs       # Centralized profile builder
+│   ├── form-answer-engine.mjs      # 4-tier answer resolution engine
+│   ├── option-matching.mjs         # Combobox and select option matcher
+│   ├── question-context.mjs        # Question label parser and sanitizer
+│   └── watchdog.mjs                # Deadlock watchdog and failure recorder
 ├── templates/
-│   └── form-categories.yml    # Deterministic category mappings
+│   ├── form-categories.yml         # Deterministic category mappings
+│   └── cv-template.html            # CV HTML template
+├── tests/
+│   ├── apply-runner.test.mjs       # Apply runner unit tests
+│   ├── find-jobs-visa-policy.test.mjs # Sponsorship and remote filter tests
+│   └── form-answer-engine.test.mjs # Answer engine unit tests
 ├── tools/
-│   ├── fetch-verification-code-mail.py # Automated email OTP reader
-│   └── fill-canonical.mjs     # Standalone helper for complex questionnaires
-├── autofill.mjs               # Core Playwright browser application engine
-├── find-jobs.mjs              # Zero-token ATS job searcher
-├── apply-runner.mjs           # Autonomous background apply daemon
-├── tracker-dashboard.html     # Interactive visual dashboard
-└── README.md                  # System setup documentation
+│   ├── fetch-verification-code-mail.py # Real-time email OTP reader
+│   └── fill-canonical.mjs          # Standalone helper for complex forms
+├── autofill.mjs                    # Playwright browser application engine
+├── find-jobs.mjs                   # Zero-token ATS job searcher
+├── apply-runner.mjs                # Background autonomous apply daemon
+├── tracker-dashboard.html          # Interactive visual dashboard
+└── README.md                       # Complete documentation
 ```
+
+---
+
+## License
+
+This project is licensed under the MIT License.
