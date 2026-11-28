@@ -28,10 +28,12 @@ const profile = {
     form_answers: {
       age_18_plus: 'Yes', criminal_convictions: 'No', based_in_sanctioned_country: 'No',
       interview_recording_consent: 'Yes, I consent to be recorded', office_attendance: 'Yes',
+      travel_willingness: 'Yes', security_clearance: 'No', accommodations: 'No',
       sponsorship_type_us: 'Yes, H1B Sponsorship', why_us: 'Generic why-us essay.',
       proudest_project: 'Generic proudest essay.', background: 'Generic background essay.',
     },
     candidate: { education: { university: 'Example University', degree: 'B.Tech', major: 'ECE' } },
+    location: { timezone: 'IST' },
   },
 };
 const target = { company: 'Acme', location: 'San Francisco, US' };
@@ -105,4 +107,38 @@ test('option precedent surfaces only when the past choice is still on the form',
 
 test('unknown questions return empty without a FAQ root (planner tier is the caller’s)', () => {
   assert.equal(answerQuestion('what is the airspeed velocity of an unladen swallow', profile, cv, target), '');
+});
+
+// ---------------------------------------------------------------------------
+// Regressions from the live Ashby form (2026-11-06). Each one produced a
+// silently WRONG answer, which is worse than a blank field: the submission
+// looks complete and says something the candidate did not mean.
+// ---------------------------------------------------------------------------
+
+test('a wh-location question with an office blurb answers the city, never No', () => {
+  const question = "Where are you currently based (please include time zone) Where are you currently based (please include time zone) We'd love to find someone based near our Austin office who can spend 2+ days a week with us, however, we're open to remote candidates based in Central, West, or Mountain time zones.";
+  assert.equal(answerQuestion(question, profile, cv, { company: 'Acme', location: 'Austin, United States' }), 'Bengaluru, India (IST, UTC+5:30)');
+  // A genuine yes/no form is still a yes/no answer.
+  assert.equal(answerQuestion('Are you currently based in any of these countries? United States, Canada', profile, cv, target), 'No');
+});
+
+test('relocation and onsite are willingness answers, so a named destination is still Yes', () => {
+  assert.equal(answerQuestion('Are you willing to relocate to Berlin, Germany?', profile, cv, target), 'Yes');
+  assert.equal(answerQuestion('Are you comfortable working in a hybrid environment?', profile, cv, target), 'Yes');
+  assert.equal(answerQuestion('Are you willing to travel up to 25%?', profile, cv, target), 'Yes');
+});
+
+test('a country-specific right-to-work question is derived, never the blanket override', () => {
+  // form_answers.work_authorization is 'Yes' in this fixture; it must not turn
+  // a UK right-to-work question into a false eligibility claim.
+  assert.equal(answerQuestion('Do you have the right to work in the United Kingdom?', profile, cv, target), 'No');
+  assert.equal(answerQuestion('Are you legally authorized to work in India?', profile, cv, target), 'Yes');
+});
+
+test('yes/no and level-shaped questions render against real control options', () => {
+  assert.equal(answerQuestion("Do you have a Bachelor's degree?", profile, cv, target), 'Yes');
+  assert.equal(answerQuestion('Are you currently employed?', profile, cv, target), 'Yes');
+  assert.equal(answerQuestion('Were you referred by an employee?', profile, cv, target), 'No');
+  assert.equal(answerQuestion('Do you hold a valid work permit?', profile, cv, { company: 'Acme', location: 'Austin, United States' }), 'No');
+  assert.equal(answerQuestion('What is your time zone?', profile, cv, target), 'IST (UTC+5:30)');
 });

@@ -253,13 +253,13 @@ data/apply-runs/{YYYY-MM-DD}-{company-slug}-{hash}/
 
 **Transport order:** `active-agent-cli` (default) → `chat-handoff` (opt-in only) → `PlannerUnavailableError`.
 
-### 5.4 `lib/active-agent-form-planner.mjs` (294 lines) — CLI resolution
+### 5.4 `lib/active-agent-form-planner.mjs` — CLI resolution and native subagents (updated 2026-11-20)
 
-- **`resolvePlanner({profileCli})`** — precedence: `CAREER_OPS_FORM_PLANNER_CLI` → `CAREER_OPS_CLI` → `autofill.planner.cli` (profile) → runtime marker (`OPENCODE=1`, Codex/Copilot/Antigravity markers) → **first installed CLI** in `opencode, claude, codex, copilot, qwen, antigravity, pi, grok, kimi`. Returns `{cli, command, binary, reason}` and **logs the reason**, so the substitution is never silent.
-- **Deliberate policy change** from the old "never launch another vendor's CLI": that rule existed so Copilot would not silently start Antigravity. It still holds when a CLI is *configured explicitly*. When **nothing** is configured, an installed CLI that can answer beats a guaranteed-unanswered required field — and the choice is logged. `CAREER_OPS_PLANNER_NO_AUTODETECT=1` restores the strict behaviour.
-- **Timeout** comes from `autofill.planner.timeout_seconds` / `CAREER_OPS_PLANNER_TIMEOUT_SECONDS` / per-call option (default 120 s). Previously hardcoded.
-- **Argv safety** — prompts larger than 60 000 chars go to the child's **stdin** (`claude -p`, `codex exec -`, `pi -p`, …); prompts are bounded at 400 000 chars with the FAQ history trimmed to this form's questions first. Without this a large profile produced `E2BIG` and an unanswerable question.
-- **Isolation** — minimal env (no API keys / mail credentials), `cwd` = tmpdir except for Qwen (needs the repo to discover `.qwen/agents`), `windowsHide`, 1 MB output cap.
+- **`resolvePlanner({profileCli})`** — precedence: `CAREER_OPS_FORM_PLANNER_CLI` → detected invoking runtime → `CAREER_OPS_CLI` → profile → autodetect. The user's profile defaults to Antigravity. Runtime selection takes precedence so Copilot/Codex/OpenCode never silently launch a different provider. The selected host and reason are logged at startup.
+- **Native project agents:** Antigravity uses `.agents/agents/form-answer-orchestrator.md` → `form-answer-planner`; Codex CLI uses `.codex/agents/form_answer_planner.toml`; OpenCode uses `.opencode/agents/form-answer-orchestrator.md` → `form-answer-planner`. Qwen keeps its existing project agent. The selected CLI is the only model provider for that request.
+- **Timeout:** profile default is 60 s. Invalid JSON can be corrected within `autofill.planner.max_attempts`; a timed-out identical prompt is not repeated.
+- **Argv safety** — prompts larger than 60 000 chars use stdin for compatible CLIs; Antigravity uses print mode with a 60 s print timeout. Prompts are bounded at 400 000 chars.
+- **Isolation** — a minimal environment excludes API keys and mail credentials while preserving CLI home/config paths; `cwd` is the repository root so native project agent definitions are discoverable; output is capped at 1 MB.
 - `callAntigravityFormPlanner` remains as a backward-compatible alias.
 
 ---
@@ -362,6 +362,164 @@ node tools/replay-apply.mjs --latest                             # replay agains
 
 ---
 
+## 11b. OpenCode: skills and the sub-agent, verified
+
+The user's ask was two things: use these skill files *in opencode*, and let opencode apply end to end by invoking a sub-agent for any unknown question. Both were tested by running them, not by reading docs.
+
+### Skills — already discovered, nothing to configure
+
+OpenCode V2 discovers `.agents/skills/` as a project compatibility source, so the canonical files are live in an opencode session as-is:
+
+```bash
+cd /path/to/career-ops
+opencode run --auto "Using only your skill tool's advertised list, print one line per skill id, nothing else."
+# apply-job
+# career-ops
+# find-jobs
+# opencode
+# report
+```
+
+That is the *whole* configuration for skills: `.agents/skills/apply-job/SKILL.md` and `.agents/skills/find-jobs/SKILL.md` are the single source of truth, and `.opencode/skills/career-ops/SKILL.md` remains a symlink to `.agents/skills/career-ops/SKILL.md` per the repo's existing entrypoint mechanism (`scaffolder/bin/skill-entrypoints.mjs`). **Do not copy apply-job/find-jobs into `.opencode/skills/`** — a duplicate is a second copy that drifts, and opencode already dedupes the `career-ops` ID that exists in both places.
+
+### The sub-agent — `opencode run` as the planner transport
+
+`lib/active-agent-form-planner.mjs` launches `opencode run` (argv) and now also `opencode run` with the prompt on **stdin** when it exceeds 60 000 chars. Both forms were verified on opencode v2.1.4:
+
+```bash
+opencode run --auto "Reply with exactly: NESTED_OK"                  # argv form → NESTED_OK, exit 0, ~4 s
+printf 'Reply with exactly: STDIN_OK' | opencode run                 # stdin form → STDIN_OK
+env -i PATH=/opt/homebrew/bin:/usr/bin:/bin HOME="$HOME" TMPDIR="$TMPDIR" TERM=dumb \
+  opencode run --auto "Reply with exactly: MINENV_OK"                # planner's minimal env → MINENV_OK
+```
+
+The third command is the one that matters: the planner spawns with a **minimal environment** (no API keys, no mail credentials) and `cwd` = tmpdir, so proving it works under `env -i` is proving the real spawn shape, not a friendlier one.
+
+**Spawn-branch proof (deterministic, no model call).** A shim named `opencode` placed first on `PATH` records its argv and stdin. With a 70 000-char prompt:
+
+```
+ARGV: [run]
+STDIN_BYTES:71022
+```
+
+So a large profile takes the argv-free path exactly as intended — `run` with no message argument and the prompt on stdin.
+
+**End-to-end proof (a real plan).** A realistic inventory of two questions the deterministic ladder cannot answer — a free-text incident story and "which part of our platform would you want to work on first" — was passed through `callFormPlanner()` with the live profile (35 KB) and `cv.md`:
+
+```
+availability: {"available":true,"cli":"opencode","binary":"/opt/homebrew/bin/opencode","reason":"runtime marker"}
+prompt bytes: 46065
+elapsed_ms:   25739
+via:          active-agent-cli:opencode
+text:3 supported=true :: A production issue I worked on involved the audit pipeline during Kafka broker
+                         degradation. The root cause was that the pipeline relied on Kafka to stream
+                         high-volume request/response payloads to S3, so broker unavailability…
+text:4 supported=true :: I'd want to start with the core backend and event-processing layer, because that
+                         is where my experience is strongest. At Visa, I worked on notification
+                         infrastructure handling 200M+ transactions/day and built Kafka-based…
+stats: {"calls":1,"attempts":1,"invalid":0,"transportErrors":0,"successes":1,"byVia":{"active-agent-cli:opencode":1}}
+```
+
+One attempt, no invalid reply, no transport error, and both answers are grounded in `cv.md` facts — not invented. ~26 s per plan call is comfortably inside the 120 s planner timeout and the 180 s job budget.
+
+### What is pinned in `config/profile.yml`
+
+```yaml
+autofill:
+  planner:
+cli: antigravity     # the user's default host; detected invoking runtimes override it
+max_attempts: 2
+timeout_seconds: 60
+```
+
+Resolution was then re-checked with `OPENCODE` unset, i.e. from a bare terminal:
+
+```
+profile-pinned:     {"available":true,"cli":"opencode","reason":"profile autofill.planner.cli"}
+no-config autodetect:{"available":true,"cli":"opencode","reason":"autodetected installed CLI"}
+```
+
+Both land on opencode, so the pipeline works whether it is started from inside an opencode session (`OPENCODE=1` runtime marker), from a terminal (profile pin), or from a fresh clone with no pin at all (autodetect, opencode is first in the order).
+
+### What this does *not* do
+
+- The answer-planner child receives a self-contained prompt (rules + profile + CV + bounded inventory) and has no tools. The parent CLI runs from the repository root only so the host can discover the native project agent definitions; the child does not read the repository or access mail, tracker, or browser tools.
+- `CAREER_OPS_CHAT_HANDOFF=1` is still off. In an unattended run nobody answers the handoff, and the CLI transport above is the one that actually completes.
+
+---
+
+## 11c. Consent, terms and relocation (candidate instruction, 2026-11-06)
+
+Instruction: *"some forms have questions regarding relocation … i am okay to adjust and relocate anywhere … my goal is to apply and agree to all their terms and conditions, so unknown questions answer accordingly."*
+
+### Relocation / onsite — a willingness answer, never an eligibility one
+
+`config/profile.yml`:
+
+```yaml
+location:
+  onsite_availability: Yes — open to onsite, hybrid, or remote, and willing to relocate anywhere for the role.
+  relocation: Yes — willing to relocate anywhere, at any time, for this role.
+compensation:
+  location_flexibility: Yes — Bengaluru (hybrid/onsite), worldwide remote, or international onsite anywhere; willing to relocate for the role.
+```
+
+Both values start with `Yes` on purpose: `matchOptions()` derives polarity from the leading token, so one saved string resolves a `Yes/No` radio **and** a worded `"Yes, I am willing to relocate" / "No, I am not willing to relocate"` dropdown. `needs_sponsorship: true` and `authorized_in` are untouched, so a form that asks both gets "yes, willing to relocate" **and** "yes, I require sponsorship" — willingness never becomes a false eligibility claim.
+
+The form planner gets the same stance as an explicit system-prompt line, bounded to preference/availability questions. Verified against the live opencode planner:
+
+```
+text:1 Are you willing to relocate to another country for this role?   supported=true  "Yes, I am willing to relocate to another country for this role."
+text:3 Are you open to working onsite or hybrid in our Amsterdam office? supported=true  "Yes, I am open to working onsite or hybrid in your Amsterdam office."
+text:2 How many years of professional Kubernetes experience do you have? supported=false "I do not have a precise year count … to state."
+```
+
+That last line is the guard working: the stance raised willingness to `Yes` and still refused to invent a fact.
+
+### Blanket agreement to terms — with two guards and one hard exclusion
+
+`config/profile.yml`:
+
+```yaml
+application_authorizations:
+  legal_acknowledgements_all_companies: true
+  legal_acknowledgements_all_companies_approved_on: '2026-11-06'
+```
+
+`templates/form-categories.yml → legal-acknowledgement` now takes an **ordered** `authorization_key` list (blanket first, then the per-company approval array), and `answerPolicy()` accepts either a string or a list. `lib/option-matching.mjs → approvedLegalAcknowledgementOptions()` resolves a legal control only when:
+
+1. the question asks for **consent or willingness** (`willing`, `consent`, `authorize`, `agree`, `acknowledge`, `permit`, `allow`) and exactly one option is affirmative, **or** exactly one offered option is an unambiguous affirmative acknowledgement (`I agree`, `I accept`, `I acknowledge`, `I have read…`, `Acknowledge/Confirm`, `I will read…`); and
+2. it is the only such option.
+
+**Fact phrasing short-circuits first.** A question containing `ever`, `history`, `convicted`, `record`, `subject to`, `did you`, `failed`, `previously`, `how many`, or `do you have/hold/possess` never resolves from the blanket, whatever the options look like — `"I am subject to a non-compete agreement"` with `I agree / I do not agree` stays blank, because the control and the question disagree and no authorization makes a statement about the candidate true. Two competing affirmatives also stay blank: a coin-flip on a binding term is worse than an empty field. `isAffirmativeAcknowledgement()` is exported so this is testable without a browser.
+
+The checkbox gate in `autofill.mjs` follows the same split: agreement-shaped consent (arbitration, non-compete, background-check authorization, drug-test consent, data processing/transfer, employment agreement, terms) is checked under the blanket; optional marketing/newsletter opt-ins and voluntary EEO questions are not, and criminal/conviction/credit-check items are treated as **facts** and left alone.
+
+### Bug found while wiring this: the approval matcher never ran
+
+`autofill.mjs` guarded the per-company approval matcher with `&& !explicitDecision` on both the select and combobox paths:
+
+```js
+if (!matches.length && !explicitDecision) matches = approvedLegalAcknowledgementOptions(...)
+```
+
+`requiresExplicitDecision()` is *true* for exactly the legal/consent contexts that matcher exists to resolve, so it was unreachable on every field it was written for — an approved arbitration or GDPR dropdown stayed blank even when the profile named the exact company, field and option. The guard is now removed on both paths, and the matcher is additionally wired into the radio-group path and the live-radio scan, which never called it at all.
+
+### Measured effect on the live Synthesia (Ashby) form
+
+Same posting, same preflight, before → after:
+
+| | before | after |
+|---|---|---|
+| controls inventoried | 7 | 7 |
+| filled by the deterministic ladder | 6 | **7** |
+| escalated to the sub-agent | 1 (location) | **0** |
+| planner round trip | ~26 s | 0 s |
+
+The escalated question was `"Where are you currently based (please include time zone) … based near our Austin office …"`. Two independent causes were fixed: `lib/question-context.mjs` now collapses a repeated leading label, and the `location-city` / `location-autocomplete` / `relocation-willingness` categories no longer treat a bare `office` anywhere in the text as a veto — only office *attendance* phrasing is excluded now. The answer is now a saved profile fact instead of a generated one.
+
+---
+
 ## 12. Configuration reference
 
 | Setting | Env | Profile / config | Default |
@@ -369,15 +527,15 @@ node tools/replay-apply.mjs --latest                             # replay agains
 | Planner CLI | `CAREER_OPS_FORM_PLANNER_CLI`, `CAREER_OPS_CLI` | `autofill.planner.cli` | autodetect |
 | Disable autodetect | `CAREER_OPS_PLANNER_NO_AUTODETECT=1` | — | off |
 | Attempts per transport | `CAREER_OPS_PLANNER_MAX_ATTEMPTS` | `autofill.planner.max_attempts` | 3 |
-| Planner timeout | `CAREER_OPS_PLANNER_TIMEOUT_SECONDS` | `autofill.planner.timeout_seconds` | 120 s |
+| Planner timeout | `CAREER_OPS_PLANNER_TIMEOUT_SECONDS` | `autofill.planner.timeout_seconds` | 60 s |
 | Chat handoff | `CAREER_OPS_CHAT_HANDOFF=1` (legacy `CAREER_OPS_NATIVE_SUBAGENT=1`) | — | off |
-| Job budget | — | `autofill.watchdog.job_timeout_seconds` | 180 s |
+| Job budget | — | `autofill.watchdog.job_timeout_seconds` | 300 s |
 | OTP poll | — | `autofill.watchdog.otp_poll_seconds` | 120 s |
 | Confirm deadline | — | `autofill.watchdog.confirm_deadline_seconds` | profile |
 | Verify rounds | — | `autofill.watchdog.verify_rounds` | 3 |
 | Cooldown | — | `autofill.watchdog.cooldown_minutes` | profile |
 
-**This machine's state:** no `CAREER_OPS_*` planner vars in `.env` (only `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `OPENROUTER_API_KEY`), so **autodetect is what makes planning fire**; `opencode` is installed and is what gets chosen.
+**This machine's state (2026-11-20):** `autofill.planner.cli: antigravity` is pinned in `config/profile.yml`, and the installed Antigravity CLI successfully lists the project `form-answer-orchestrator`. OpenCode v2.1.4 and Codex CLI v0.163.0 are installed; their project answer-agent definitions are present. Sandbox permission restrictions prevented local OpenCode and Antigravity agent-list processes from opening their normal log/socket files; native invocation needs validation in the user's normal CLI environment.
 
 ---
 
@@ -451,3 +609,16 @@ tracker-dashboard.html                 # incidental 1-line change already in the
 5. **Do not loosen `isUnreadableQuestion`.** Sending `start typing…` to a model produces confident nonsense and burns an attempt.
 6. **Keep `data/apply-runs/` best-effort.** A capture failure must never fail a run.
 7. **Log the planner choice.** A silent vendor substitution is exactly the behaviour this rework removed.
+
+---
+
+## Pipeline reliability pass (2026-11-20)
+
+This section supersedes older planner, timeout, discovery, and batch-runner values above.
+
+- **Native answer agents:** Antigravity is the user's default (`config/profile.yml`). It invokes `.agents/agents/form-answer-orchestrator.md`, which delegates once to `form-answer-planner`. Codex CLI uses `.codex/agents/form_answer_planner.toml`; OpenCode uses `.opencode/agents/form-answer-orchestrator.md` and its restricted child. The selected host runtime takes precedence over the profile, and there is no cross-vendor fallback. Subprocesses receive no API or email secrets. Codex runs read-only.
+- **Planner reliability:** one repeated timeout no longer burns a second full planner window. The profile allows a 60-second plan and a corrective retry only for invalid output. The visible browser opens after the hidden form inventory and supported answer plan are prepared; newly revealed live fields get a second pass.
+- **Serial completion:** a timeout, missing form, or unconfirmed submit now stops both `autofill.mjs` and `apply-runner.mjs` at that job. Its visible tab/artifacts stay available; the next job is not started until the unresolved application is handled.
+- **Discovery policy:** the candidate profile requires explicit visa/work-permit sponsorship for international or region-restricted roles, or a genuinely worldwide-remote role. English Working Student, intern, trainee, apprenticeship, and thesis/fellowship titles are excluded. JD-backed fit now sorts above freshness-only matches. A no-match discovery writes an empty `last-found-jobs.json`, and the apply runner treats that latest list as authoritative instead of reviving raw, older pipeline rows.
+- **Finding from the 2026-11-20 scan:** 94 ATS boards returned 13,921 postings and added 45 raw scanner matches. After experience, sponsorship, and location checks, none met the profile gate. The latest shortlist was cleared; `apply-runner --dry-run` then correctly found no eligible target. No application was submitted in this pass.
+- **Validation:** Antigravity CLI smoke-tested and delegated successfully; Codex CLI smoke-tested and delegated successfully. OpenCode v2.1.4 parsed the configured orchestrator but its live call was blocked by the configured free-plan usage limit. Focused tests passed (38 tests), and agent/profile configuration parsed. OpenCode live delegation remains unverified until its provider quota is available.

@@ -121,6 +121,10 @@ voice-dna.md
 .update-lock
 .manifesto-noted
 
+# Job emailer runtime data (personal recruiter outreach and sent history)
+job-emailer/data/
+job-emailer/.env
+
 # Plugin layer — opt-in toggles + user-installed plugins + integrity lock (never auto-updated)
 config/plugins.yml
 plugins.local/

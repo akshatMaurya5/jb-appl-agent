@@ -43,6 +43,18 @@ Run the career-ops tracker mode and summarize the current statuses.
 
 Determine the mode from `$mode`:
 
+### Combined natural-language request: find jobs and apply
+
+When the user explicitly asks in one prompt to **find/search for jobs and apply**, treat it as a composed discovery + application workflow, even if they do not use `/find-jobs` or `/apply-job` commands and do not provide a URL:
+
+1. Load `.agents/skills/find-jobs/SKILL.md` and `.agents/skills/apply-job/SKILL.md` before acting. The discovery skill selects and stages eligible live jobs; the apply skill owns form preparation, answer planning, filling, submission, OTP, and confirmation.
+2. Read the user-layer targeting and candidate sources before searching or drafting: `config/profile.yml`, `modes/_profile.md`, `modes/_custom.md` if present, `cv.md`, `article-digest.md` if present, `portals.yml`, and the canonical tracker/pipeline/history resolved using the repository's path-resolution rules. Read `{DATA_ROOT}/FAQS.md` for previously answered form questions when it exists. Apply the Data Contract and Source-of-Truth Boundary in `AGENTS.md`.
+3. Run the same discovery filters, liveness checks, duplicate checks, location/work-authorization/sponsorship policy, and verified experience limits used by `/find-jobs`. Do not invent profile facts or broaden eligibility to fill a requested count.
+4. Because the user explicitly requested both discovery **and** application, continue with the eligible staged jobs using the `/apply-job` workflow without stopping after printing the list. Process one job at a time; do not open the next job until the current one is confirmed submitted or conclusively dropped as dead/ineligible. Preserve the user's selected automatic-submit or `--prepare-only` preference.
+5. Finish with a concise per-job result: submitted and confirmed, prepared for manual submission, or stopped with the verified blocker. Never label an unconfirmed submission as Applied.
+
+If the user asks only to find jobs, do discovery and report the eligible list; do not infer permission to apply. If the user asks only to apply, use the supplied URL or current staged targets and the application skill.
+
 | Input | Mode |
 |-------|------|
 | (empty / no args) | `discovery` -- Show command menu |

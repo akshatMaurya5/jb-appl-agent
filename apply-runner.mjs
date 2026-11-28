@@ -33,10 +33,10 @@
 //    artifacts `autofill.mjs` captures, so a failure can be read instead of
 //    guessed at.
 //
-// Each job still runs as its OWN `node autofill.mjs <url>` child, so a wedged
-// application can be SIGKILLed without losing the rest of the queue. The child
-// deadline is derived from the watchdog config in config/profile.yml, and jobs
-// with a recent failure in data/apply-failures.tsv are skipped while in
+// Each job still runs as its OWN `node autofill.mjs <url>` child. A failed or
+// timed-out child stops the cycle; the runner never hides an unresolved job by
+// advancing to the next application. The child deadline is derived from the
+// watchdog config in config/profile.yml, and recent failures are skipped during
 // cooldown.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -46,7 +46,7 @@ import { load as loadYaml } from 'js-yaml';
 import { getCareerOpsRoot } from './path-resolver.mjs';
 import { watchdogConfig, recordApplyFailure, recentFailureFor } from './lib/watchdog.mjs';
 import { artifactSlug, applyRunsRoot } from './lib/failure-artifacts.mjs';
-import { isPipelineDone, readJobQueue } from './lib/job-queue.mjs';
+import { isPipelineDone, parseFoundJobs, parsePipelineTargets } from './lib/job-queue.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -60,8 +60,24 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
  */
 export function readTargets() {
   const root = getCareerOpsRoot();
-  const queue = readJobQueue(root);
+  const foundPath = resolve(root, 'data/last-found-jobs.json');
   const pipelinePath = resolve(root, 'data/pipeline.md');
+  let queue;
+  if (existsSync(foundPath)) {
+    try {
+      // A present latest-discovery file is authoritative, including `[]`.
+      // Never fall through to stale raw scan candidates after the discovery
+      // filter found no eligible sponsorship/experience matches.
+      queue = parseFoundJobs(JSON.parse(readFileSync(foundPath, 'utf8')));
+    } catch (error) {
+      console.warn(`  ⚠ Could not read the latest discovery list (${error.message}); using pending pipeline entries.`);
+      const pipeline = existsSync(pipelinePath) ? readFileSync(pipelinePath, 'utf8') : '';
+      queue = parsePipelineTargets(pipeline);
+    }
+  } else {
+    const pipeline = existsSync(pipelinePath) ? readFileSync(pipelinePath, 'utf8') : '';
+    queue = parsePipelineTargets(pipeline);
+  }
   const targets = [];
   let alreadyDone = 0;
   for (const target of queue) {
@@ -135,7 +151,7 @@ function spawnJob(target, deadlineMs) {
 async function runCycle({ limit, dryRun }) {
   const targets = readTargets();
   if (!targets.length) {
-    console.log('No pending targets found (data/last-found-jobs.json and data/pipeline.md contain no unreached openings).');
+    console.log('No eligible targets found. The latest discovery batch is empty; raw pending scan entries are not applied until they pass discovery filters.');
     return { attempted: 0, skipped: 0, failed: 0, timedOut: 0, exhausted: true };
   }
   const watchdog = watchdogConfig(profileForBudget());
@@ -168,6 +184,8 @@ async function runCycle({ limit, dryRun }) {
         company: target.company, role: target.role, url: target.url,
         reason: 'runner-timeout', phase: 'runner', elapsedMs,
       });
+      console.warn(`  ⏸ Stopping this cycle at ${target.name || target.url}; resolve this application before starting another.`);
+      break;
     } else if (/no eligible targets/i.test(result.output)) {
       console.log(`  ⏭ Tracker gate: ${target.name || target.url} is no longer eligible; skipped.`);
       skipped++;
@@ -178,6 +196,8 @@ async function runCycle({ limit, dryRun }) {
         reason: 'child-error', phase: 'runner', elapsedMs,
       });
       console.warn(`  ⚠ Child failed for ${target.name || target.url}: ${(result.output || '').split('\n').slice(-3).join(' ').slice(0, 200)}`);
+      console.warn(`  ⏸ Stopping this cycle at this application; do not advance to the next job yet.`);
+      break;
     }
   }
   return { attempted, skipped, failed, timedOut, exhausted: budget.length === targets.length && failed === 0 && timedOut === 0 };
