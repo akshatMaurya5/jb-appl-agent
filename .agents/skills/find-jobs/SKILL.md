@@ -1,7 +1,7 @@
 ---
 name: find-jobs
 description: >-
-  Find relevant software engineering jobs matching Akshat's profile across Go, Java, Python, Node.js, TypeScript, and JavaScript.
+  Find relevant software engineering jobs matching the candidate's profile across Go, Java, Python, Node.js, TypeScript, and JavaScript.
   Fetches latest postings with exact posting dates, filters out duplicates, and rates EVERY job found out of 5 based on
   match to his profile (score = probability of a shortlist / interview call), with a written rationale per job.
   Leverages the full career-ops scan infrastructure (93+ ATS boards across Greenhouse, Ashby, Lever, Workday, SmartRecruiters, etc.).
@@ -16,7 +16,7 @@ license: MIT
 
 # /find-jobs — Automated Candidate Job Discovery
 
-This skill finds new, active software engineering opportunities tailored to Akshat Maurya's profile. It leverages the **full career-ops scan infrastructure** (`scan.mjs` + `find-jobs.mjs`) covering 93+ ATS boards across **Greenhouse, Ashby, Lever, Workday, SmartRecruiters, Feishu Jobs, BambooHR, Breezy, TeamTailor, Recruitee, Personio**, and aggregator boards (SolidJobs, Feishu, Phenom, etc.). The skill covers every stack in his profile: Go, Java, Python, Node.js, TypeScript, JavaScript.
+This skill finds new, active software engineering opportunities tailored to the candidate's profile. It leverages the **full career-ops scan infrastructure** (`scan.mjs` + `find-jobs.mjs`) covering 93+ ATS boards across **Greenhouse, Ashby, Lever, Workday, SmartRecruiters, Feishu Jobs, BambooHR, Breezy, TeamTailor, Recruitee, Personio**, and aggregator boards (SolidJobs, Feishu, Phenom, etc.). The skill covers every stack in `config/profile.yml`: Go, Java, Python, Node.js, TypeScript, JavaScript.
 
 > **Apply path:** After this skill stages jobs into `data/last-found-jobs.json`, the user triggers `/apply-job <number>` or `/apply-job all` for fully autonomous end-to-end Playwright form submission including resume upload, form fill, OTP verification, and confirmation.
 
@@ -75,7 +75,7 @@ The underlying `scan.mjs` supports the following ATS providers — all zero-toke
 
 ### 3. Shortlist Probability Scoring (0–5 scale) — REQUIRED FOR EVERY JOB
 
-**Every job surfaced must carry a `/5` rating.** The rating answers one question only: *how likely is Akshat to get shortlisted and reach an interview call for this posting?*
+**Every job surfaced must carry a `/5` rating.** The rating answers one question only: *how likely is the candidate to get shortlisted and reach an interview call for this posting?*
 
 | Score | Tier | Criteria |
 |---|---|---|
@@ -169,7 +169,7 @@ find-jobs → data/last-found-jobs.json
                     ↓
    ┌─────────────────────────────────────────┐
    │  Visible Chromium session               │
-   │  · Attach Resume.pdf          │
+   │  · Attach candidate master resume PDF   │
    │  · Fill contact, location, demos, URLs  │
    │  · Fill text answers & dropdowns        │
    │  · Verify loop (up to 3 rounds, 100%)   │

@@ -657,7 +657,6 @@ const SYSTEM_PATHS = [
   'tools/gmail-mcp-server.py',
   'tools/replay-apply.mjs',
   'tools/search-jobs-1to5yoe.mjs',
-  'tracker-dashboard.html',
   'tracker-dashboard.sh',
   'GUIDE/',
 ];

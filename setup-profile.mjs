@@ -49,7 +49,7 @@ async function main() {
   }
 
   console.log('--- 1. Contact & Identity Information ---');
-  const fullName = await askQuestion('Full Legal Name', 'Akshat Maurya');
+  const fullName = await askQuestion('Full Legal Name', 'Jane Doe');
   const email = await askQuestion('Primary Email', 'your.email@gmail.com');
   const phone = await askQuestion('Phone Number (with country prefix)', '+1-555-010-0000');
   const city = await askQuestion('Current City', 'Bengaluru');

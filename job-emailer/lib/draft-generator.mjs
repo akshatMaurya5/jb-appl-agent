@@ -1,23 +1,45 @@
 // @ts-check
+import { existsSync, readFileSync } from 'fs';
+import { resolve } from 'path';
 import { config } from '../config.mjs';
+
+function loadHighlightsFromCv(maxBullets = 3) {
+  const cvPath = resolve(config.repoRoot, 'cv.md');
+  if (!existsSync(cvPath)) return [];
+  try {
+    const lines = readFileSync(cvPath, 'utf8').split(/\r?\n/);
+    const bullets = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('- **')) {
+        bullets.push(trimmed.replace(/\*\*/g, ''));
+        if (bullets.length >= maxBullets) break;
+      }
+    }
+    return bullets;
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Generate personalized Software Engineer application email
  * @param {Object} params
- * @param {string} params.recipientName - e.g. "Coua" or "Karan"
- * @param {string} params.company - e.g. "PostHog" or "Monad Labs"
+ * @param {string} params.recipientName - e.g. "Jane" or "Team"
+ * @param {string} params.company - e.g. "PostHog" or "Stripe"
  * @param {string} [params.category] - "crypto" or "general"
  * @param {string} [params.customCompanyNote] - optional custom opening sentence
+ * @param {string[]} [params.highlights] - optional bullet highlights from cv.md
  * @returns {{ subject: string, body: string }}
  */
-export function generateOutreachDraft({ recipientName, company, category = 'general', customCompanyNote }) {
+export function generateOutreachDraft({ recipientName, company, category = 'general', customCompanyNote, highlights }) {
   const firstName = recipientName.trim().split(' ')[0] || 'there';
   const c = config.candidate;
 
   // STRICT RULE: Only standard hyphens (-), absolutely NO em dashes (— or –)
   const subject = `Software Engineer Application - ${company} - ${c.name}`;
 
-  const isCrypto = category === 'crypto' || 
+  const isCrypto = category === 'crypto' ||
                    /crypto|web3|monad|uniswap|chainlink|alchemy|caldera|eigen|hyperlane|espresso|celestia|phantom|mysten|berachain/i.test(company);
 
   let opening = customCompanyNote;
@@ -29,23 +51,28 @@ export function generateOutreachDraft({ recipientName, company, category = 'gene
     }
   }
 
-  let backgroundSection = '';
-  if (isCrypto) {
-    backgroundSection = `By way of background, I am a Software Engineer with 2.5 years of experience building high-throughput distributed systems, low-latency queues, and on-chain event pipelines:
+  const resolvedHighlights = (Array.isArray(highlights) && highlights.length)
+    ? highlights
+    : loadHighlightsFromCv(isCrypto ? 4 : 3);
 
-- High-Scale Distributed Systems (Visa): Engineered mission-critical event infrastructure processing 200M+ transactions/day across active-active data centers using Apache Kafka, sustaining 99.9% availability through network degradations.
-- Ultra-Low Latency Ingestion: Re-architected persistence using OpenHFT Chronicle Queue, achieving ~1M events/sec off-heap memory-mapped throughput.
-- On-Chain Analytics & Indexing (Samaritan AI): Analyzed 1M+ Uniswap transactions on Ethereum using SQL and BigQuery, and built custom subgraphs via The Graph protocol for real-time contract event indexing.
-- Concurrent Backend Services (Storefox AI): Engineered distributed event pipelines using Go and Kafka with sub-second delivery latency.`;
-  } else {
-    backgroundSection = `By way of background, I am a Software Engineer with 2.5 years of experience building high-throughput, low-latency distributed systems and event-driven backend services:
+  const defaultBullets = [
+    '- Distributed Systems & Backend Architecture: Engineered and scaled production backend services and event-driven pipelines.',
+    '- Performance & Reliability: Improved system throughput, observability, and fault tolerance across high-concurrency workloads.',
+    '- End-to-End Product Delivery: Built, tested, and operated cloud-native microservices and developer infrastructure.'
+  ];
 
-- High-Scale Distributed Systems (Visa): Engineered mission-critical notification and telemetry infrastructure processing 200M+ transactions/day across active-active data centers using Apache Kafka, sustaining 99.9% availability.
-- High-Performance Ingestion: Redesigned profiling persistence to OpenHFT Chronicle Queue, achieving ~1M events/sec throughput leveraging off-heap memory-mapped architecture.
-- Event-Driven Backend Services (Storefox AI): Engineered high-concurrency event services on Go and Kafka, delivering sub-second alert latency to 50k+ active users.`;
-  }
+  const bulletsText = (resolvedHighlights.length ? resolvedHighlights : defaultBullets).join('\n');
+  const backgroundSection = `By way of background, here is a brief snapshot of my engineering experience:
+
+${bulletsText}`;
 
   const closing = `I have attached my resume for your review. Do you have any open roles or upcoming openings for backend or software engineers on your team? I would love to be considered.`;
+
+  const contactLine = [c.phone, c.linkedin ? c.linkedin.replace(/^https?:\/\//, '') : '']
+    .filter(Boolean)
+    .join(' | ');
+  const githubLine = c.github ? `\n${c.github.replace(/^https?:\/\//, '')}` : '';
+  const signatureLines = [c.name, contactLine].filter(Boolean).join('\n') + githubLine;
 
   const body = `Hi ${firstName},
 
@@ -58,9 +85,7 @@ ${backgroundSection}
 ${closing}
 
 Best regards,
-${c.name}
-${c.phone} | linkedin.com/in/yourprofile
-github.com/yourhandle`;
+${signatureLines}`;
 
   return { subject, body };
 }

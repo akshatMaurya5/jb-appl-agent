@@ -124,6 +124,12 @@ voice-dna.md
 # Job emailer runtime data (personal recruiter outreach and sent history)
 job-emailer/data/
 job-emailer/.env
+job-emailer/*.html
+
+# Generated local tracker dashboard & ad-hoc prefill/fill scripts (contain personal tracker/apply data)
+tracker-dashboard.html
+tools/prefill-*.mjs
+tools/fill-*.mjs
 
 # Plugin layer — opt-in toggles + user-installed plugins + integrity lock (never auto-updated)
 config/plugins.yml

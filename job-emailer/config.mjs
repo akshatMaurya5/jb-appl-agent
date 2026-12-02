@@ -43,39 +43,34 @@ loadEnv();
 
 // Load candidate details from config/profile.yml
 function loadProfile() {
+  const defaultResume = resolve(process.env.HOME || '', 'Documents/Resume.pdf');
+  const emptyProfile = {
+    name: process.env.CANDIDATE_NAME || 'Your Name',
+    email: process.env.CANDIDATE_EMAIL || '',
+    phone: process.env.CANDIDATE_PHONE || '',
+    linkedin: process.env.CANDIDATE_LINKEDIN || '',
+    github: process.env.CANDIDATE_GITHUB || '',
+    resumePath: process.env.CANDIDATE_RESUME_PATH || defaultResume
+  };
   const profilePath = resolve(REPO_ROOT, 'config/profile.yml');
   if (!existsSync(profilePath)) {
-    return {
-      name: 'Akshat Maurya',
-      email: 'your.email@example.com',
-      phone: '+1-555-010-0000',
-      linkedin: 'https://linkedin.com/in/yourprofile',
-      resumePath: resolve(process.env.HOME || '', 'Documents/Resume.pdf')
-    };
+    return emptyProfile;
   }
   try {
     const raw = yaml.load(readFileSync(profilePath, 'utf8')) || {};
     const c = raw.candidate || {};
-    let resume = c.resume_path || resolve(process.env.HOME || '', 'Documents/Resume.pdf');
-    if (!existsSync(resume)) {
-      const alt = resolve(process.env.HOME || '', 'Documents/Resume.pdf');
-      if (existsSync(alt)) resume = alt;
-    }
+    const resume = c.resume_path || emptyProfile.resumePath;
+    const normalizeUrl = (u) => (!u ? '' : (u.startsWith('http') ? u : `https://${u}`));
     return {
-      name: c.full_name || 'Akshat Maurya',
-      email: c.email || 'your.email@example.com',
-      phone: c.phone || '+1-555-010-0000',
-      linkedin: c.linkedin ? (c.linkedin.startsWith('http') ? c.linkedin : `https://${c.linkedin}`) : 'https://linkedin.com/in/yourprofile',
+      name: c.full_name || emptyProfile.name,
+      email: c.email || emptyProfile.email,
+      phone: c.phone || emptyProfile.phone,
+      linkedin: normalizeUrl(c.linkedin) || emptyProfile.linkedin,
+      github: normalizeUrl(c.github) || emptyProfile.github,
       resumePath: resume
     };
   } catch {
-    return {
-      name: 'Akshat Maurya',
-      email: 'your.email@example.com',
-      phone: '+1-555-010-0000',
-      linkedin: 'https://linkedin.com/in/yourprofile',
-      resumePath: resolve(process.env.HOME || '', 'Documents/Resume.pdf')
-    };
+    return emptyProfile;
   }
 }
 

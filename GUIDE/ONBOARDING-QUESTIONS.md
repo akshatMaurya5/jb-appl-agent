@@ -7,7 +7,7 @@ When setting up `jb-appl-agent` for a new candidate, the AI assistant or user mu
 ## 1. Contact & Identity Information
 | Question | Target Field in `config/profile.yml` | Form Mapping | Example / Default |
 |---|---|---|---|
-| What is your full legal name? | `candidate.full_name` | First Name, Last Name | `Akshat Maurya` |
+| What is your full legal name? | `candidate.full_name` | First Name, Last Name | `Jane Doe` |
 | What is your primary contact email? | `candidate.email` | Email, Confirm Email | `your.email@gmail.com` |
 | What is your mobile phone number (with country code)? | `candidate.phone` | Phone, Mobile Number | `+1-555-010-0000` |
 | What is your current city, state, and country of residence? | `candidate.city`, `state`, `country` | Address, City, Country dropdowns | `Bengaluru`, `Karnataka`, `India` |

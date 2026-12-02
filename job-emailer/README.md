@@ -22,7 +22,7 @@ job-emailer/
 ```
 
 - **Zero-BCC, 100% 1-on-1 Outreach:** Sends individual emails addressed to each recruiter by first name.
-- **Master Resume Attached:** Uses the candidate CV from `config/profile.yml` (`Resume.pdf`).
+- **Master Resume Attached:** Uses the candidate CV configured in `config/profile.yml` (`candidate.resume_path`).
 - **Duplicate Prevention:** Tracks all sent messages in `job-emailer/data/sent-history.tsv`.
 - **API Extensible:** Built-in connectors for **Apollo.io** and **Hunter.io**.
 
