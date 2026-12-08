@@ -28,6 +28,11 @@ Updated 2026-11-20. This file summarizes the current pipeline behavior and the r
 - The candidate's explicit `form_answers.relatives: No` also covers employer questions about relationships that trigger HR review or a conflict check (family, spouse/partner, roommate, business partner, and similar categories).
 - Added generic question patterns for employee relationship/conflict wording. For checkbox lists like Boomi's, select the offered `None` option and leave all relationship options unchecked. Do not count referrals or acquaintances when the form explicitly excludes them.
 
+## Application forms that prohibit AI-authored answers
+
+- Keep the authorship restriction in `.agents/skills/apply-job/SKILL.md`: when a form requires the applicant's own words or warns that AI-generated text can disqualify them, do not ask any planner/subagent to draft or polish those responses, even as text intended for later editing.
+- The workflow now specifies a practical handoff: fill other supported fields and attach the resume, leave restricted response fields empty, keep the visible tab open for manual review, and do not submit or mark Applied. Tell the user which prompts require their own writing; stop the batch on that job.
+
 ## Timeouts and when a job stops
 
 Timeouts are in `config/profile.yml` under `autofill.watchdog` and have defaults in `lib/watchdog.mjs`:

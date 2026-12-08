@@ -31,6 +31,7 @@ const profile = {
       travel_willingness: 'Yes', security_clearance: 'No', accommodations: 'No',
       sponsorship_type_us: 'Yes, H1B Sponsorship', why_us: 'Generic why-us essay.',
       proudest_project: 'Generic proudest essay.', background: 'Generic background essay.',
+      ai_llm_experience: 'Generic Sentinel AI/LLM experience essay.',
     },
     candidate: { education: { university: 'Example University', degree: 'B.Tech', major: 'ECE' } },
     location: { timezone: 'IST' },
@@ -141,4 +142,6 @@ test('yes/no and level-shaped questions render against real control options', ()
   assert.equal(answerQuestion('Were you referred by an employee?', profile, cv, target), 'No');
   assert.equal(answerQuestion('Do you hold a valid work permit?', profile, cv, { company: 'Acme', location: 'Austin, United States' }), 'No');
   assert.equal(answerQuestion('What is your time zone?', profile, cv, target), 'IST (UTC+5:30)');
+  assert.equal(answerQuestion('Please describe your experience with AI and large language models (LLMs).*', profile, cv, target), 'Generic Sentinel AI/LLM experience essay.');
+  assert.equal(answerQuestion('What language(s) can you speak at a native or business level?*', profile, cv, target), 'English');
 });

@@ -219,20 +219,29 @@ find-jobs → data/last-found-jobs.json
 
 ---
 
-## Workflow Execution (fast path — zero LLM tokens, no browser)
+## Workflow Execution (Dual-Method Discovery: ATS API Scan + Google X-Ray)
 
-For ordinary discovery, do NOT run web searches or open postings in a browser; one command covers the enabled ATS/RSS boards. **Crypto/Web3 exception:** when the user asks for crypto roles, the CLI scan includes the enabled CryptocurrencyJobs RSS feed, and the agent may supplement it with the public Web3.career and CryptoJobsList listing pages below. Those supplemental sources are not yet fetched by `find-jobs.mjs`; label them as manually sourced and verify the role on the employer's canonical page before recommending or applying.
+When discovering jobs, ALWAYS run **both methods** (unless a single method is explicitly requested) to maximize recall across both curated portals and unindexed ATS company boards, covering **both non-crypto and crypto/Web3 tracks** (`--track both` unless the user specifies crypto-only or non-crypto-only):
 
+### Method 1: Zero-Token ATS Pipeline Sweep
 ```bash
 node find-jobs.mjs <count> [india] [--since N] [--keywords "..."] [--no-scan] [--dry-run]
 ```
+For full multi-thousand-board coverage beyond `portals.yml`, supplement with `node scan-ats-full.mjs --since N --ats greenhouse,ashby,lever` (plus `smartrecruiters`/`workday` checks).
+
+### Method 2: Google X-Ray ATS Search (`lib/xray-discovery.mjs`)
+Searches Google across all 5 major ATS hosts (`site:job-boards.greenhouse.io`, `site:jobs.ashbyhq.com`, `site:jobs.lever.co`, `site:myworkdayjobs.com`, `site:jobs.smartrecruiters.com`) for both non-crypto and crypto/Web3 engineering postings:
+
+1. Generate queries: `node find-jobs.mjs --xray-queries [india] [--track both|non-crypto|crypto] [--keywords "..."]`
+2. Run WebSearch with the generated X-ray strings (`site:...` across all 5 ATS domains).
+3. Feed surfaced job URLs and discovered company board roots back into `find-jobs.mjs --ingest-xray <urls|file>` so `expandXrayTargets()` automatically expands board roots, verifies live posting status & exact `postedDate` against the live ATS APIs (dropping closed/404 or ancient evergreen Google-cached links), enforces `1–5 YOE`, sponsorship/location eligibility, and deduplicates against `data/applications.md` alongside Method 1 results.
 
 **What it does, in order:**
-1. **`scan.mjs` runs concurrently** across all 93+ enabled ATS boards (Greenhouse, Ashby, Lever, Workday, SmartRecruiters, Feishu, BambooHR, Breezy, TeamTailor, SolidJobs, Phenom, etc.) applying `title_filter` / `location_filter` / blacklist / dedup against `data/applications.md`, `data/pipeline.md`, and `data/scan-history.tsv`. Appends new postings to the pipeline and history.
-2. **Rank** only the postings added in THIS run by: title keyword specificity, worldwide/remote wording, visa-sponsorship/relocation wording, hub location match, posting freshness, any `--keywords` boost.
-3. **JD check** top `count × shortlist_multiplier` via `fetch-jd.mjs` (ATS API, no browser): rejects >5 YOE, no-sponsorship onsite, country-restricted remote without sponsorship.
+1. **`scan.mjs` runs concurrently** across all enabled ATS boards (`Greenhouse`, `Ashby`, `Lever`, `Workday`, `SmartRecruiters`, `Feishu`, `BambooHR`, `Breezy`, `TeamTailor`, `SolidJobs`, `Phenom`, `CryptocurrencyJobs`, etc.) applying `title_filter` / `location_filter` / blacklist / dedup against `data/applications.md`, `data/pipeline.md`, and `data/scan-history.tsv`.
+2. **Google X-Ray (`--xray-queries` + `--ingest-xray`)** discovers additional company boards and direct postings (both crypto and non-crypto) via WebSearch and merges live API-verified candidates into the same candidate pool (`discovery_method: "xray"`).
+3. **Rank & JD check** shortlisted postings via `fetch-jd.mjs` (ATS API, no browser): rejects >5 YOE, no-sponsorship onsite, country-restricted remote without sponsorship, and closed URLs.
 4. **Write** accepted top N to `data/last-found-jobs.json` → format ready for `/apply-job all`.
-5. **Print** numbered list with ATS provider, location, posting date, `/5` shortlist score, rationale, YOE signal.
+5. **Print** numbered list with ATS provider, discovery method, location, posting date, `/5` shortlist score, rationale, YOE signal.
 
 **Typical runtime:** ~60–90 s scan + ~15 s JD checks (vs. several minutes of web search + per-posting browser loads).
 

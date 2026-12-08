@@ -222,3 +222,10 @@ test('a user override cannot make a sensitive category planner-eligible', () => 
     /sensitive category llm_allowed/,
   );
 });
+
+test('AI/LLM experience narratives and spoken-language phrasings classify deterministically without breaking self-assessments', () => {
+  assert.equal(classifyQuestion('Please describe your experience with AI and large language models (LLMs).*', taxonomy).id, 'essay-ai-experience');
+  assert.equal(classifyQuestion('Tell us about the work you have done with AI, LLMs, or agents', taxonomy).id, 'essay-ai-experience');
+  assert.equal(classifyQuestion('Which best describes your experience with AI-assisted software development?', taxonomy).id, 'skills-self-assessment');
+  assert.equal(classifyQuestion('What language(s) can you speak at a native or business level?*', taxonomy).id, 'languages-spoken');
+});

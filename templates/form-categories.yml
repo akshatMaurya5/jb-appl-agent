@@ -825,6 +825,8 @@ categories:
     llm_allowed: false
     question_patterns:
       - 'languages do you speak'
+      - 'language(?: s)? can you speak'
+      - 'speak at a native or business level'
       - 'language proficiency'
       - 'which languages'
       - 'fluent in'
@@ -1087,6 +1089,31 @@ categories:
       - ['company career page', 'careers page', 'company website', 'career site', 'company career site', 'careers website', 'career website']
 
   # ---- Essays & self-assessment (planner-eligible) ----
+  - id: essay-ai-experience
+    priority: 99
+    sensitive: false
+    llm_allowed: true
+    question_patterns:
+      - 'describe your.* experience with (?:ai|llm|llms|large language model|generative ai|genai|agent|agentic|mcp)'
+      - 'tell us about.* (?:ai|llm|llms|large language model|generative ai|genai|agent|agentic|mcp).*(?:work|experience|project)'
+      - 'work .*have done (?:on|with) (?:ai|llm|llms|agent|agents|agentic|mcp)'
+      - 'experience (?:working )?with (?:ai|llm|llms|large language models|generative ai|genai|ai agents|agentic|mcp)'
+      - 'what is your experience (?:designing|building|operating|working with) (?:ai|llm|llms|large language models|agents|agentic)'
+    excludes:
+      - 'which best describes'
+      - 'which best reflects'
+      - 'rate your'
+      - 'how familiar'
+      - 'how many years'
+      - '\byears of\b'
+      - '^do you have'
+      - '^have you ever'
+      - '^are you'
+    answer:
+      source: profile
+      key: form_answers.ai_llm_experience
+    option_aliases: []
+
   - id: essay-background
     priority: 100
     sensitive: false
@@ -1097,6 +1124,7 @@ categories:
       - 'describe your professional experience'
       - 'walk us through your background'
       - 'what is your experience (designing|building|operating)'
+      - 'describe your experience .*distributed'
       - 'resumes only tell part of the story'
       - 'choose one to share'
       - '\bbackground\b'

@@ -19,6 +19,7 @@
  *
  * Usage:
  *   node find-jobs.mjs [count] [india] [--since 14] [--keywords "go,kafka"] [--no-scan] [--dry-run] [--json]
+ *                      [--xray-queries] [--ingest-xray <urls|file>] [--track non-crypto|crypto|both]
  *
  *   count         how many jobs to stage (default 5)
  *   india         only include roles located in India (default: outside India)
@@ -27,6 +28,9 @@
  *   --no-scan     rank the existing Pending pipeline instead of scanning
  *   --dry-run     rank and print without writing last-found-jobs.json
  *   --json        machine-readable result on stdout
+ *   --xray-queries print Google X-ray queries across Greenhouse/Ashby/Lever/Workday/SmartRecruiters
+ *   --ingest-xray comma-separated URLs or file path from X-ray search to merge & verify live via ATS APIs
+ *   --track       discovery track for X-ray queries: non-crypto | crypto | both (default: both)
  *
  * Every candidate fact comes from the user layer (portals.yml, tracker,
  * profile). Nothing here hardcodes a candidate.
@@ -40,6 +44,7 @@ import { getCareerOpsRoot } from './path-resolver.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 import { loadCandidateProfile } from './lib/candidate-profile.mjs';
 import { buildTitleFilter, matchedTitleKeywords } from './scan.mjs';
+import { buildXrayQueries, expandXrayTargets, readXrayInput } from './lib/xray-discovery.mjs';
 
 const ROOT = getCareerOpsRoot();
 const PORTALS = join(ROOT, 'portals.yml');
@@ -50,12 +55,21 @@ const SCAN_HISTORY = join(ROOT, 'data/scan-history.tsv');
 const DEFAULTS = { count: 5, since: 14, shortlist: 3, jdTimeoutMs: 15000, jdConcurrency: 6 };
 
 function parseArgs(argv) {
-  const out = { count: null, since: DEFAULTS.since, keywords: [], noScan: false, json: false, dryRun: false, locationMode: 'outside-india', portal: null };
+  const out = { count: null, since: DEFAULTS.since, keywords: [], noScan: false, json: false, dryRun: false, locationMode: 'outside-india', portal: null, xrayQueries: false, ingestXray: null, track: 'both' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--no-scan') out.noScan = true;
     else if (arg === '--dry-run') out.dryRun = true;
     else if (arg === '--json') out.json = true;
+    else if (arg === '--xray-queries') out.xrayQueries = true;
+    else if (arg === '--ingest-xray' || arg === '--xray-file') out.ingestXray = argv[++i] || '';
+    else if (arg.startsWith('--ingest-xray=')) out.ingestXray = arg.slice(14);
+    else if (arg.startsWith('--xray-file=')) out.ingestXray = arg.slice(12);
+    else if (arg === '--track') out.track = (argv[++i] || 'both').toLowerCase();
+    else if (arg.startsWith('--track=')) out.track = arg.slice(8).toLowerCase();
+    else if (arg === '--crypto') out.track = 'crypto';
+    else if (arg === '--non-crypto') out.track = 'non-crypto';
+    else if (arg === '--both') out.track = 'both';
     else if (arg.toLowerCase() === 'india') out.locationMode = 'india';
     else if (arg === '--portal' || arg === '--ats') out.portal = (argv[++i] || '').toLowerCase();
     else if (arg.startsWith('--portal=')) out.portal = arg.slice(9).toLowerCase();
@@ -432,31 +446,39 @@ export function jdVerdict(entry, jd, candidateProfile = {}) {
   const worldwideRemote = WORLDWIDE_REMOTE_RE.test(entry.location) || (
     /\b(?:remote|work from home)\b[^.!?\n]{0,80}\b(?:worldwide|global|anywhere|any country)\b|\b(?:worldwide|global|anywhere|any country)\b[^.!?\n]{0,80}\b(?:remote|work from home)\b/i.test(jd)
   );
+  const authorizedInLocation = Array.isArray(candidateProfile.authorizedIn) && candidateProfile.authorizedIn.some(country => {
+    const c = String(country || '').trim();
+    if (!c) return false;
+    if (/^india$/i.test(c) && INDIA_LOCATION_RE.test(entry.location)) return true;
+    return new RegExp(`\\b${escapeRegex(c)}\\b`, 'i').test(entry.location);
+  });
+
   // A known onsite role in a blocked location is out regardless of wording.
   if (locationKnown && !remote && POLICY.blockedOnsite.test(entry.location)) {
     return { ok: false, reason: `onsite in a blocked location (${entry.location.slice(0, 50)})` };
   }
   const noSponsorship = /\b(?:no visa sponsorship|not provide visa sponsorship|unable to sponsor|cannot sponsor|will not sponsor|without sponsorship|must be legally authorized to work|existing right to work)\b/i.test(haystack);
-  if (noSponsorship) {
+  if (noSponsorship && !authorizedInLocation) {
     return { ok: false, reason: 'explicitly refuses visa sponsorship' };
   }
 
   // Candidate-specific requirement: international or region-restricted roles
   // must explicitly support sponsorship. Truly worldwide remote roles are a
-  // separate valid path because they do not require relocating for employment.
+  // separate valid path because they do not require relocating for employment,
+  // and locations where the candidate is already authorized require no visa.
   const requireSponsorOrWorldwide = candidateProfile.raw?.job_search?.require_sponsorship_or_worldwide_remote !== false;
-  if (candidateProfile.sponsorshipRequired && requireSponsorOrWorldwide && !visaSponsorship && !worldwideRemote) {
+  if (candidateProfile.sponsorshipRequired && requireSponsorOrWorldwide && !visaSponsorship && !worldwideRemote && !authorizedInLocation) {
     return { ok: false, reason: 'no explicit sponsorship or worldwide-remote eligibility signal' };
   }
 
   const inPreferredHub = POLICY.preferred.test(entry.location);
   // An onsite role outside preferred hubs with no sponsorship signal is rejected.
   // Within preferred hubs (e.g. Dublin, Amsterdam, London, Berlin), tier-1 tech employers sponsor unless explicitly refusing.
-  if (locationKnown && !remote && !sponsored && !inPreferredHub) {
+  if (locationKnown && !remote && !sponsored && !inPreferredHub && !authorizedInLocation) {
     return { ok: false, reason: 'onsite role outside preferred hubs with no visa-sponsorship signal' };
   }
   // Country-bound remote outside preferred hubs
-  if (locationKnown && remote && !worldwideRemote && !sponsored && !inPreferredHub) {
+  if (locationKnown && remote && !worldwideRemote && !sponsored && !inPreferredHub && !authorizedInLocation) {
     return { ok: false, reason: 'remote restricted to a specific country with no sponsorship signal' };
   }
   if (remote && jd) {
@@ -572,6 +594,18 @@ function loadAppliedCompanies() {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const { titleFilter, findJobs, defaults } = loadConfig();
+  if (args.xrayQueries) {
+    const queries = buildXrayQueries({ locationMode: args.locationMode, track: args.track, keywords: args.keywords });
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify({ locationMode: args.locationMode, track: args.track, queries }, null, 2)}\n`);
+    } else {
+      console.log(`X-ray ATS Queries (${args.locationMode} | track: ${args.track}):\n`);
+      for (const q of queries) {
+        console.log(`[${q.track} | ${q.ats}] ${q.query}`);
+      }
+    }
+    return;
+  }
   const candidateProfile = loadCandidateProfile(ROOT);
   POLICY = {
     preferred: listRegex(findJobs.preferred_locations, DEFAULT_PREFERRED_HUBS),
@@ -598,7 +632,7 @@ async function main() {
     console.error(`Scan done: ${receipt.scanned} boards, ${receipt.found} postings, ${receipt.added} new matches.`);
   }
 
-  let candidates = pipelineEntries();
+  let candidates = pipelineEntries().map(e => ({ ...e, discoveryMethod: 'scan' }));
   const added = new Set(addedUrls.map(urlKey));
   if (addedUrls.length) {
     candidates = candidates.filter(entry => {
@@ -613,6 +647,26 @@ async function main() {
       const daysAgo = Math.floor((Date.now() - Date.parse(`${entry.postedDate}T00:00:00Z`)) / (1000 * 60 * 60 * 24));
       return daysAgo <= since;
     });
+  }
+
+  const passesTitleFilter = buildTitleFilter(titleFilter);
+  if (args.ingestXray) {
+    const xrayUrls = readXrayInput(args.ingestXray);
+    if (xrayUrls.length) {
+      console.error(`Expanding & verifying ${xrayUrls.length} X-ray URL(s) against live ATS APIs...`);
+      const expanded = await expandXrayTargets(xrayUrls, { sinceDays: since, passesTitleFilter });
+      const existingKeys = new Set(candidates.map(c => urlKey(c.url)));
+      let merged = 0;
+      for (const item of expanded.entries) {
+        if (!existingKeys.has(urlKey(item.url))) {
+          candidates.push(item);
+          existingKeys.add(urlKey(item.url));
+          added.add(urlKey(item.url));
+          merged++;
+        }
+      }
+      console.error(`X-ray expansion: ${merged} live candidate(s) merged (${expanded.dropped.length} closed/stale dropped).`);
+    }
   }
 
   if (args.portal) {
@@ -637,12 +691,11 @@ async function main() {
   // just added, but `--no-scan` reads the whole Pending inbox, where older
   // entries may predate the current positive/negative lists.
   const appliedCompanies = loadAppliedCompanies();
-  const passesTitleFilter = buildTitleFilter(titleFilter);
   const ranked = candidates
     .filter(entry => !appliedCompanies.has(entry.company.toLowerCase()))
     .filter(entry => !excludedByProfileTitle(entry, candidateProfile))
-    .filter(entry => passesTitleFilter(entry.title))
-    .filter(entry => locationMatchesMode(entry.location, args.locationMode))
+    .filter(entry => !entry.title || passesTitleFilter(entry.title))
+    .filter(entry => (!entry.location && entry.discoveryMethod === 'xray') || locationMatchesMode(entry.location, args.locationMode))
     .map(entry => {
       const isFresh = added.has(urlKey(entry.url));
       const { score, matched } = rankEntry(entry, titleFilter, args.keywords, isFresh);
@@ -657,10 +710,26 @@ async function main() {
   console.error(`Checking ${shortlist.length} shortlisted postings (ATS JD API, no browser)...`);
   const checked = await mapPool(shortlist, defaults.jdConcurrency, async (entry) => {
     const jd = await fetchJd(entry.url, defaults.jdTimeoutMs);
-    const candidate = { ...entry, jd };
-    const verdict = jdVerdict(candidate, jd, candidateProfile);
-    const fit = verdict.ok ? calculateShortlistScore(candidate, verdict) : null;
-    return { ...candidate, verdict, fitScore: fit?.score ?? -1, fitRationale: fit?.rationale || '' };
+    const lines = jd ? jd.split(/\r?\n/).map(l => l.trim()).filter(Boolean) : [];
+    const locLine = lines.find(l => /^location:\s*/i.test(l));
+    const hydrated = {
+      ...entry,
+      title: entry.title || lines[0] || '',
+      location: entry.location || (locLine ? locLine.replace(/^location:\s*/i, '') : ''),
+      jd,
+    };
+    if (hydrated.title && (excludedByProfileTitle(hydrated, candidateProfile) || !passesTitleFilter(hydrated.title))) {
+      return { ...hydrated, verdict: { ok: false, reason: 'excluded by title filter' }, fitScore: -1, fitRationale: '' };
+    }
+    if (hydrated.location && !locationMatchesMode(hydrated.location, args.locationMode)) {
+      return { ...hydrated, verdict: { ok: false, reason: `location outside ${args.locationMode} mode` }, fitScore: -1, fitRationale: '' };
+    }
+    if (!jd && hydrated.discoveryMethod === 'xray') {
+      return { ...hydrated, verdict: { ok: false, reason: 'could not fetch live JD text from ATS' }, fitScore: -1, fitRationale: '' };
+    }
+    const verdict = jdVerdict(hydrated, jd, candidateProfile);
+    const fit = verdict.ok ? calculateShortlistScore(hydrated, verdict) : null;
+    return { ...hydrated, verdict, fitScore: fit?.score ?? -1, fitRationale: fit?.rationale || '' };
   }).then(entries => entries.sort((a, b) =>
     b.fitScore - a.fitScore || b.score - a.score
   ));
@@ -737,6 +806,7 @@ async function main() {
       location_unverified: Boolean(entry.verdict.locationUnverified),
       score_rationale: rationale,
       reason: entry.matched.length ? `matched: ${entry.matched.slice(0, 3).join(', ')}` : 'title match',
+      discovery_method: entry.discoveryMethod || 'scan',
     };
   });
 
