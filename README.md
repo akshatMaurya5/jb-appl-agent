@@ -127,15 +127,36 @@ npx playwright install chromium
 
 ---
 
-### Step 2: Configure Candidate Profile
+### Step 2: Configure Candidate Profile & Resume Markdown
 
-Create your private profile configuration from the provided template:
+You can bootstrap your setup directly from your existing resume PDF in two ways:
+
+#### Option A: AI-Assisted Setup From Your Resume (Fastest)
+
+Place your master resume PDF somewhere convenient (for example, `~/Desktop/Resume.pdf` or inside `documents/`), then start your coding agent in the repo root and ask it to populate your profile from your resume:
+
+```text
+Read my resume at /absolute/path/to/Resume.pdf and config/profile.template.yml.
+From my resume, generate:
+1. cv.md in the repo root (canonical Markdown version of my resume)
+2. config/profile.yml with all contact, education, location/visa, target_roles, compensation, and form_answers populated
+3. Update portals.yml title_filter and location_filter if my target roles or regions differ
+Ask me for any required field missing from the resume (email, phone, work authorization, visa sponsorship needs, compensation expectations, or demographic preferences).
+```
+
+> You can also run `intake` mode (`Run career-ops intake mode`) after dropping documents into `documents/` to extract verified facts into `cv.md`, `config/profile.yml`, and `modes/_profile.md`.
+
+#### Option B: Manual Template or Interactive Wizard
+
+Copy the template and fill it out, or run the interactive terminal wizard:
 
 ```bash
 cp config/profile.template.yml config/profile.yml
+# or run the interactive questionnaire:
+node setup-profile.mjs
 ```
 
-Open `config/profile.yml` in your editor and configure your details:
+Configure `config/profile.yml` using the schema below (matching `lib/candidate-profile.mjs`, `find-jobs.mjs`, and `lib/form-answer-engine.mjs`):
 
 ```yaml
 candidate:
@@ -149,11 +170,14 @@ candidate:
   country: "United States"
   address: "San Francisco, CA, United States"
   postal_code: "94105"
+  current_company: "Acme Corp"
+  languages:
+    - "English"
   resume_path: "/Users/janedoe/Desktop/Jane_Doe_CV.pdf"  # Absolute path to your master resume PDF
   linkedin: "https://linkedin.com/in/janedoe"
   github: "https://github.com/janedoe"
   portfolio_url: "https://janedoe.dev"
-  
+
   demographics:
     gender: "Woman"
     gender_identity: "Woman"
@@ -198,18 +222,68 @@ target_roles:
     - "Member of Technical Staff (MTS)"
 
 location:
-  base_country: "United States"
+  country: "United States"
+  city: "San Francisco"
+  timezone: "America/Los_Angeles (PST/PDT)"
+  authorized_in:
+    - "United States"
   needs_sponsorship: false
-  work_authorization:
-    authorized_countries:
-      - "United States"
-```
+  onsite_availability: true
+  relocation_willingness: "Open to relocation"
+  preferred_locations:
+    - "San Francisco"
+    - "Remote - US"
 
-> **Interactive Wizard**: Alternatively, run `node setup-profile.mjs` to configure your profile through an interactive terminal questionnaire.
+compensation:
+  salary_form_policy:
+    international_default_numeric: "140000"
+    india_default_numeric: "3000000"
+    text_default: "$140,000 - $160,000 USD depending on total compensation and location"
+
+# Optional defaults used by the form autofiller for recurring open-ended / policy fields
+form_answers:
+  work_authorization: "Authorized to work in the United States without sponsorship."
+  relatives: "No"
+  why_us: "Excited to build reliable backend infrastructure and developer tooling at scale."
+  proudest_project: "Designed and scaled a distributed service handling high-throughput production traffic."
+
+application_authorizations:
+  legal_acknowledgements_all_companies: true
+```
 
 ---
 
-### Step 3: Configure Master Resume PDF
+### Mandatory vs Optional Fields Reference
+
+If another person wants to run **job search (`find-jobs`) and autonomous form autofill (`apply-job`)** cleanly, here is what is strictly required vs optional:
+
+#### 1. Mandatory Files
+
+| File | Purpose | Notes |
+|---|---|---|
+| `config/profile.yml` | Candidate identity, visa policy, YOE limits, and form answers | Copied from `config/profile.template.yml` |
+| `candidate.resume_path` (PDF) | Master resume uploaded into ATS file inputs | Must exist on disk at the exact absolute path |
+| `cv.md` | Plain-Markdown copy of your resume | Required by evaluation, CV tailoring, and form-answer planning so LLM tiers only state verified facts |
+| `portals.yml` | ATS board list + `title_filter` / `location_filter` | Shipped with defaults; edit `title_filter` / `location_filter` if your target roles or target regions change |
+
+#### 2. Mandatory vs Recommended Fields in `config/profile.yml`
+
+| Level | Fields | Why It Matters |
+|---|---|---|
+| **Mandatory (Job Search & Scoring)** | `candidate.full_name`, `candidate.title`, `candidate.demographics.years_of_experience`, `target_roles.primary`, `target_roles.experience_range.min_years` / `max_years`, `location.country`, `location.authorized_in`, `location.needs_sponsorship` | Controls `/find-jobs` YOE caps, sponsorship eligibility checks, and role fit scoring |
+| **Mandatory (Form Autofill)** | `candidate.email`, `candidate.phone`, `candidate.city`, `candidate.state`, `candidate.country`, `candidate.address`, `candidate.postal_code`, `candidate.resume_path`, `candidate.linkedin`, `candidate.demographics.notice_period`, `candidate.education` (`university`, `degree`, `major`, `start_year`, `end_year`), `application_authorizations.legal_acknowledgements_all_companies` | Required by nearly every Greenhouse, Ashby, Lever, Workday, and SmartRecruiters form; missing fields pause autofill and leave controls empty |
+| **Recommended (High Hit Rate)** | `candidate.github`, `candidate.portfolio_url`, `candidate.current_company`, `candidate.languages`, `location.city`, `location.timezone`, `location.onsite_availability`, `location.relocation_willingness`, `location.preferred_locations`, `compensation.salary_form_policy` (`international_default_numeric`, `india_default_numeric`, `text_default`), `candidate.demographics.previously_employed`, `non_compete`, `referral_source` | Prevents repeated prompts on salary inputs, location/relocation dropdowns, and conflict-of-interest questions |
+| **Optional (EEO & Custom Answers)** | `candidate.demographics` EEO fields (`gender`, `race`, `ethnicity`, `veteran_status`, `disability`, `pronouns`), `form_answers` (`why_us`, `proudest_project`, `background`, `work_authorization`, `relatives`), `modes/_profile.md` | Defaults gracefully or can be drafted per application from `cv.md` |
+
+Quick sanity check after editing `config/profile.yml`:
+
+```bash
+node find-jobs.mjs 5 --no-scan --dry-run
+```
+
+---
+
+### Step 3: Verify Master Resume PDF
 
 Ensure your master resume exists at the exact path configured under `candidate.resume_path` in `config/profile.yml`:
 
