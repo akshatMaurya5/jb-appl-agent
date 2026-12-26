@@ -62,7 +62,7 @@ The underlying `scan.mjs` supports the following ATS providers — all zero-toke
 - **TypeScript & JavaScript:** TypeScript Engineer/Developer, TypeScript Backend/Full Stack Engineer, JavaScript Engineer/Developer, Full Stack Engineer (Backend-leaning).
 - **Distributed Systems / Systems Software:** Distributed Systems Engineer, Distributed Software/Backend/Infrastructure/Computing Engineer, Systems Software Engineer, Systems Engineer/Developer/Programmer.
 - **Infrastructure / Platform / Cloud / SRE:** Infrastructure Engineer, Platform Engineer, Cloud Engineer, Cloud Infrastructure/Platform Engineer, Site Reliability Engineer (SRE), Production Engineer, DevOps Engineer, Data Platform Engineer.
-- **AI Systems / Agentic (secondary archetype):** AI Engineer, ML Engineer, LLM Engineer, Agentic Engineer, GenAI Engineer, Forward Deployed Engineer, AI Platform Engineer.
+- **AI Systems / Agentic (secondary archetype):** AI Engineer, ML Engineer, LLM Engineer, Agentic Engineer, GenAI Engineer, AI Platform Engineer. Exclude Forward Deployed Engineer / FDE titles.
 - **Crypto / Web3 (secondary industry):** Backend Engineer, Protocol Engineer, Platform/Infrastructure Engineer, SRE, Wallet/Exchange/Custody/Payments Engineer, and distributed-systems roles at crypto-native companies. Prioritize transferable Go/Java/Kafka/cloud/backend work. Do not require Solidity or claim prior crypto experience unless the profile supports it; exclude smart-contract-only roles when they require unlisted skills.
 - **Preferred architecture patterns:** high-concurrency, high-throughput, low-latency, event-driven, distributed-systems.
 - **Supported tech stack:** Go, Java, Python, Node.js, TypeScript, JavaScript, Spring Boot, Apache Kafka, Microservices, OpenHFT Chronicle Queue, ByteBuddy, low-latency queues, Kubernetes, cloud infrastructure.
@@ -105,7 +105,7 @@ The same rating drives `/apply-job all` prioritization — a missing or wrong sc
 
 ### 5. Location Policy
 
-- **Default (outside India):** Worldwide / Global remote, or international onsite in target hubs (UK/London, US, Canada, Germany/Berlin, Netherlands/Amsterdam, France/Paris, Spain, Portugal, Ireland/Dublin, Poland, Estonia, Lithuania, Sweden, Switzerland, UAE/Dubai, Australia/Sydney/Melbourne, Singapore, Japan/Tokyo, Thailand).
+- **Default (outside India):** Worldwide / Global remote, India-based remote roles only when the posting identifies the employer as headquartered or based outside India, or international onsite in target hubs (UK/London, US, Canada, Germany/Berlin, Netherlands/Amsterdam, France/Paris, Spain, Portugal, Ireland/Dublin, Poland, Estonia, Lithuania, Sweden, Switzerland, UAE/Dubai, Australia/Sydney/Melbourne, Singapore, Malaysia/Kuala Lumpur, Denmark/Copenhagen, Finland/Helsinki, Norway/Oslo, Austria/Vienna, Czechia/Prague, Hong Kong, New Zealand/Auckland, Saudi Arabia/Riyadh, Qatar/Doha, Japan/Tokyo, Thailand).
   - Onsite in a target hub requires explicit visa sponsorship or relocation signal in the location field or JD.
   - Country-bound remote (e.g. "Remote, Spain", "Remote · United States") needs the same sponsorship signal. "Remote — Global/Worldwide" / "APAC Remote" / "EMEA Remote" pass directly.
 - **India mode:** `/find-jobs <count> india` — only roles located in India (onsite, hybrid, or India-based remote). Worldwide-only location is not treated as India.
@@ -207,7 +207,7 @@ find-jobs → data/last-found-jobs.json
 | `shortlist_multiplier` | 3 | JD-check this many × count, then keep best |
 | `jd_timeout_ms` | 15000 | per-posting ATS JD fetch timeout |
 | `jd_concurrency` | 6 | parallel JD fetches |
-| `preferred_locations` | UK, US, CA, DE, NL, FR, ES, PT, IE, PL, EE, LT, SE, CH, UAE, AU, SG, JP + more | ranking bonus + country-bound remote gate |
+| `preferred_locations` | UK, US, CA, DE, NL, FR, ES, PT, IE, PL, EE, LT, SE, CH, UAE, AU, SG, MY, DK, FI, NO, AT, CZ, HK, NZ, SA, QA, JP + remote India + more | ranking bonus + country-bound remote gate |
 
 **Supported commands:**
 - `/find-jobs` → default count (10), outside India

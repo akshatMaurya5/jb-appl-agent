@@ -862,6 +862,16 @@ categories:
     question_patterns:
       - 'ethnicity'
       - '\brace\b'
+      - 'race\s*(?:/|and|&)\s*ethnic(?:ity| origin| background)'
+      - 'racial\s*(?:/|and|&)\s*ethnic(?:ity| origin| background)'
+      - 'racial background'
+      - 'racial identity'
+      - 'ethnic origin'
+      - 'ethnic background'
+      - 'ethnic group'
+      - 'ancestry'
+      - 'which .* (?:race|ethnic)'
+      - 'how .* (?:identify|describe).*\b(?:race|ethnic)'
       - 'hispanic'
       - 'latino'
     excludes: []
@@ -869,7 +879,7 @@ categories:
       source: profile
       key: candidate.demographics.ethnicity
     option_aliases:
-      - ['asian indian', 'indian', 'asian', 'south asian']
+      - ['asian indian', 'indian', 'asian', 'south asian', 'southeast asian', 'south east asian', 'south-east asian']
 
   - id: demographics-veteran
     priority: 82
@@ -1094,6 +1104,11 @@ categories:
     sensitive: false
     llm_allowed: true
     question_patterns:
+      - 'how do you (?:use|apply|incorporate|leverage) (?:ai|llms?|large language models|generative ai|genai)'
+      - 'how are you (?:using|incorporating|leveraging) (?:ai|llms?|large language models|generative ai|genai)'
+      - 'what role does (?:ai|llms?|large language models|generative ai|genai) play in (?:your )?(?:day[- ]to[- ]day|work|workflow)'
+      - 'day[- ]to[- ]day.{0,50}(?:ai|llm|large language model)'
+      - 'describe (?:your )?(?:day[- ]to[- ]day )?(?:use|usage|workflow).{0,60}(?:ai|llm|large language model)'
       - 'describe your.* experience with (?:ai|llm|llms|large language model|generative ai|genai|agent|agentic|mcp)'
       - 'tell us about.* (?:ai|llm|llms|large language model|generative ai|genai|agent|agentic|mcp).*(?:work|experience|project)'
       - 'work .*have done (?:on|with) (?:ai|llm|llms|agent|agents|agentic|mcp)'

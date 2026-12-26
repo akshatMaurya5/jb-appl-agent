@@ -140,7 +140,7 @@ function listRegex(list, fallback) {
   return source ? new RegExp(`\\b(?:${source})\\b`, 'i') : /(?!)/;
 }
 
-const DEFAULT_PREFERRED_HUBS = 'worldwide|global|remote|united kingdom|uk|london|united states|us|usa|new york|san francisco|seattle|austin|canada|toronto|vancouver|germany|berlin|munich|netherlands|amsterdam|france|paris|spain|madrid|barcelona|portugal|lisbon|ireland|dublin|poland|warsaw|krakow|estonia|tallinn|lithuania|vilnius|sweden|stockholm|switzerland|zurich|uae|dubai|united arab emirates|australia|sydney|melbourne|singapore|japan|tokyo';
+const DEFAULT_PREFERRED_HUBS = 'worldwide|global|remote|united kingdom|uk|london|united states|us|usa|new york|san francisco|seattle|austin|canada|toronto|vancouver|germany|berlin|munich|netherlands|amsterdam|france|paris|spain|madrid|barcelona|portugal|lisbon|ireland|dublin|poland|warsaw|krakow|estonia|tallinn|lithuania|vilnius|sweden|stockholm|switzerland|zurich|uae|dubai|united arab emirates|australia|sydney|melbourne|singapore|malaysia|kuala lumpur|denmark|copenhagen|finland|helsinki|norway|oslo|austria|vienna|czechia|prague|hong kong|new zealand|auckland|saudi arabia|riyadh|qatar|doha|japan|tokyo';
 
 // The location mode is a per-run choice; international roles are the default.
 let POLICY = {
@@ -300,12 +300,25 @@ const SPONSOR_RE = /\b(?:visa|work permit|work authori[sz]ation|sponsor(?:ship|e
 const VISA_SPONSOR_RE = /\b(?:(?:visa|work visa|work permit|work authorization|immigration)\s+(?:sponsorship|sponsor(?:s|ed|ing)?|support|assistance)|sponsor(?:s|ed|ing)?\s+(?:a |the )?(?:work )?(?:visa|permit|h-?1b|h1b1)|sponsorship\s+(?:available|offered|provided|for (?:a )?visa)|we\s+(?:can|will|do)\s+sponsor|h-?1b\s+sponsorship|employment pass sponsorship|skilled worker visa sponsorship|blue card sponsorship)\b/i;
 const SENIORITY_RE = /\b(?:senior|lead)\b/i;
 const INDIA_LOCATION_RE = /\b(?:india|bengaluru|bangalore|hyderabad|pune|gurgaon|gurugram|noida|mumbai|chennai|delhi)\b/i;
+const INDIA_REMOTE_RE = /\b(?:remote|work from home|distributed)\b/i;
+const FOREIGN_HQ_EVIDENCE_RE = /\b(?:headquartered|headquarters|\bhq\b|based)\s+(?:in|at)\s+(?:the\s+)?(?:united states|u\.?s\.?|usa|united kingdom|uk|canada|germany|netherlands|france|spain|portugal|ireland|poland|estonia|lithuania|sweden|switzerland|australia|singapore|malaysia|denmark|finland|norway|austria|czechia|hong kong|new zealand|japan|united arab emirates|uae|saudi arabia|qatar)\b/i;
 
-export function locationMatchesMode(location, mode = 'outside-india') {
+function isIndiaRemoteForForeignEmployer(location, jd = '') {
+  return INDIA_LOCATION_RE.test(String(location || ''))
+    && INDIA_REMOTE_RE.test(String(location || ''))
+    && FOREIGN_HQ_EVIDENCE_RE.test(String(jd || ''));
+}
+
+function isIndiaRemoteLocation(location) {
+  return INDIA_LOCATION_RE.test(String(location || ''))
+    && INDIA_REMOTE_RE.test(String(location || ''));
+}
+
+export function locationMatchesMode(location, mode = 'outside-india', jd = '') {
   const value = String(location || '');
   const isIndia = INDIA_LOCATION_RE.test(value);
   if (mode === 'india') return isIndia;
-  return !isIndia || WORLDWIDE_RE.test(value);
+  return !isIndia || WORLDWIDE_RE.test(value) || isIndiaRemoteForForeignEmployer(value, jd);
 }
 
 function hasLocationSignal(location) {
@@ -446,12 +459,12 @@ export function jdVerdict(entry, jd, candidateProfile = {}) {
   const worldwideRemote = WORLDWIDE_REMOTE_RE.test(entry.location) || (
     /\b(?:remote|work from home)\b[^.!?\n]{0,80}\b(?:worldwide|global|anywhere|any country)\b|\b(?:worldwide|global|anywhere|any country)\b[^.!?\n]{0,80}\b(?:remote|work from home)\b/i.test(jd)
   );
-  const authorizedInLocation = Array.isArray(candidateProfile.authorizedIn) && candidateProfile.authorizedIn.some(country => {
+  const authorizedInLocation = isIndiaRemoteForForeignEmployer(entry.location, jd) || (Array.isArray(candidateProfile.authorizedIn) && candidateProfile.authorizedIn.some(country => {
     const c = String(country || '').trim();
     if (!c) return false;
     if (/^india$/i.test(c) && INDIA_LOCATION_RE.test(entry.location)) return true;
     return new RegExp(`\\b${escapeRegex(c)}\\b`, 'i').test(entry.location);
-  });
+  }));
 
   // A known onsite role in a blocked location is out regardless of wording.
   if (locationKnown && !remote && POLICY.blockedOnsite.test(entry.location)) {
@@ -695,7 +708,9 @@ async function main() {
     .filter(entry => !appliedCompanies.has(entry.company.toLowerCase()))
     .filter(entry => !excludedByProfileTitle(entry, candidateProfile))
     .filter(entry => !entry.title || passesTitleFilter(entry.title))
-    .filter(entry => (!entry.location && entry.discoveryMethod === 'xray') || locationMatchesMode(entry.location, args.locationMode))
+    // Keep India-remote postings in the candidate set until JD text is fetched;
+    // the later strict check requires explicit non-India HQ evidence.
+    .filter(entry => (!entry.location && entry.discoveryMethod === 'xray') || locationMatchesMode(entry.location, args.locationMode, entry.jd) || (args.locationMode === 'outside-india' && isIndiaRemoteLocation(entry.location)))
     .map(entry => {
       const isFresh = added.has(urlKey(entry.url));
       const { score, matched } = rankEntry(entry, titleFilter, args.keywords, isFresh);
@@ -721,7 +736,7 @@ async function main() {
     if (hydrated.title && (excludedByProfileTitle(hydrated, candidateProfile) || !passesTitleFilter(hydrated.title))) {
       return { ...hydrated, verdict: { ok: false, reason: 'excluded by title filter' }, fitScore: -1, fitRationale: '' };
     }
-    if (hydrated.location && !locationMatchesMode(hydrated.location, args.locationMode)) {
+    if (hydrated.location && !locationMatchesMode(hydrated.location, args.locationMode, jd)) {
       return { ...hydrated, verdict: { ok: false, reason: `location outside ${args.locationMode} mode` }, fitScore: -1, fitRationale: '' };
     }
     if (!jd && hydrated.discoveryMethod === 'xray') {

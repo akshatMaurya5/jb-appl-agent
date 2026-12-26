@@ -1,6 +1,6 @@
 # Codex Handover: Job Search and Application Pipeline
 
-Updated 2026-11-20. This file summarizes the current pipeline behavior and the recent changes for the next Codex session.
+Updated 2026-12-19. This file summarizes the current pipeline behavior and the recent changes for the next Codex session.
 
 ## Current state
 
@@ -9,6 +9,12 @@ Updated 2026-11-20. This file summarizes the current pipeline behavior and the r
 - Native project agents are defined for Antigravity (`.agents/agents/`), Codex (`.codex/agents/form_answer_planner.toml`), and OpenCode (`.opencode/agents/`). Planner questions are grounded in the candidate profile/CV and current form options.
 - The latest live scan was deliberately strict: 45 raw scan matches were rejected after eligibility checks; `data/last-found-jobs.json` currently contains `[]`. The runner treats that empty latest-discovery list as authoritative and will not revive raw pending pipeline entries.
 - No applications were opened or submitted during the latest code-audit session.
+
+## Browser workflow decision
+
+- The proposed Brave AppleScript-first workflow was reverted after a trial did not attach the resume. Do not assume an existing Brave session is the active application path.
+- The current application skill and `autofill.mjs` workflow use visible Playwright Chromium, which provides the reliable resume attachment and form verification path. `autofill.mjs` still runs a headless preflight before opening its visible browser.
+- No browser automation code was changed for the Brave experiment. If evaluating a future existing-session integration, it must prove that the required resume attachment is present before submission; otherwise stop without submitting.
 
 ## Candidate authorization and required terms
 
@@ -32,6 +38,16 @@ Updated 2026-11-20. This file summarizes the current pipeline behavior and the r
 
 - Keep the authorship restriction in `.agents/skills/apply-job/SKILL.md`: when a form requires the applicant's own words or warns that AI-generated text can disqualify them, do not ask any planner/subagent to draft or polish those responses, even as text intended for later editing.
 - The workflow now specifies a practical handoff: fill other supported fields and attach the resume, leave restricted response fields empty, keep the visible tab open for manual review, and do not submit or mark Applied. Tell the user which prompts require their own writing; stop the batch on that job.
+
+## Reusable AI / LLM work answer
+
+- Updated `config/profile.yml → form_answers.ai_llm_experience` with a reusable first-person answer for questions about day-to-day AI/LLM use. It focuses on Sentinel AI, Claude/OpenAI APIs, MCP access to ClickHouse telemetry, evidence-backed RCA, bounded non-production recovery, human-reviewed production changes, and the ByteBuddy/MCP telemetry server.
+- Expanded the `essay-ai-experience` category patterns in `templates/form-categories.yml` to match paraphrases such as “How do you use LLMs?”, “What role does AI play in your workflow?”, and day-to-day AI usage questions, so the saved profile answer is selected before planner drafting.
+- The attached resume path is already configured as `/Users/akshatmaurya/Desktop/Akshat_Maurya_Resume.pdf`; its extracted work-history and AI/LLM content match the current `cv.md`, so no duplicate CV rewrite was needed.
+
+## Job-title exclusions
+
+- Forward Deployed Engineer roles are excluded at both scan and profile-ranking stages. The user profile excludes `Forward Deployed`, `Forward-Deployed`, and standalone `FDE` titles, and the search skill no longer lists FDE as a target archetype.
 
 ## Timeouts and when a job stops
 
